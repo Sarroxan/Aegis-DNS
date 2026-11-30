@@ -48,6 +48,10 @@ From it we made, in order:
   lookups reach Quad9; "doh"/"dot" means encrypted; no answer means something bypasses it.
 - "Keep me protected": a Task Scheduler task (sign-in, highest privileges, battery-safe)
   starts `Aegis DNS.exe --tray`; it re-applies Quad9 after network changes.
+- Minimising hides the window and shows the tray icon (`OnResize`); a left click on the icon
+  opens it again. Without Keep me protected, the icon is removed once the window is back. A
+  one-off "in the tray" tip is remembered as `tray_tip_seen`. `restoring` stops the restore
+  itself from sending the window back to the tray (found and fixed in a Mono test).
 - Warns when Chrome/Edge/Brave (`Local State` → `dns_over_https.mode = secure`) or
   Firefox (`prefs.js` → `network.trr.mode` 2 or 3) use a non-Quad9 secure DNS, or a VPN is up.
 - Turning off restores the exact previous settings (static servers read from

@@ -10,6 +10,7 @@
 - Warns if a saved Wi-Fi network is set to connect even when hidden, which makes your PC call out its name everywhere
 - Warns if your PC's name includes your name, since Windows sends it to every network
 - Everything is undone exactly when protection is turned off
+- Minimising sends Aegis DNS to the tray. Click the shield icon to open it again
 
 ## 3.1.0
 - Light theme. Settings → Theme: Match Windows (the default), Light or Dark. With Match Windows, the app switches when Windows does

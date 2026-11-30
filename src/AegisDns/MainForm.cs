@@ -29,7 +29,7 @@ namespace AegisDns
         readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 16 };
         readonly System.Threading.Timer netDebounce;
         NotifyIcon tray;
-        bool startHidden, exiting, trayTipShown;
+        bool startHidden, exiting, trayTipShown, restoring;
 
         // state shown on screen
         bool connected, configured, busy, checking;
@@ -169,10 +169,33 @@ namespace AegisDns
 
         public void ShowFromTray()
         {
-            Show();
-            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-            Activate();
+            restoring = true;
+            try
+            {
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                Show();
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                Activate();
+            }
+            finally { restoring = false; }
+            // Without "Keep me protected" the tray icon is only there while minimised
+            if (!Settings.KeepProtected) BeginInvoke(new Action(RemoveTray));
             RefreshStatus(true);
+        }
+
+        // Minimising sends the app to the tray instead of the taskbar
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (WindowState != FormWindowState.Minimized || exiting || restoring || !Visible) return;
+            EnsureTray();
+            Hide();
+            if (!Settings.Bool("tray_tip_seen", false))
+            {
+                Settings.SetBool("tray_tip_seen", true);
+                Settings.Save();
+                tray.ShowBalloonTip(4000, "Aegis DNS is in the tray", "Click the shield icon to open it again.", ToolTipIcon.Info);
+            }
         }
 
         void ExitApp() { exiting = true; Close(); }
@@ -199,8 +222,8 @@ namespace AegisDns
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Exit", null, (s, e) => ExitApp());
             menu.Opening += (s, e) => { toggleItem.Text = configured ? "Turn protection off" : "Turn protection on"; toggleItem.Enabled = !busy; };
-            tray = new NotifyIcon { Icon = Icon, Text = "Aegis DNS", ContextMenuStrip = menu, Visible = true };
-            tray.DoubleClick += (s, e) => ShowFromTray();
+            tray = new NotifyIcon { Icon = Icon, Text = configured ? "Aegis DNS – protected" : "Aegis DNS – not protected", ContextMenuStrip = menu, Visible = true };
+            tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowFromTray(); };
             tray.BalloonTipClicked += (s, e) => ShowFromTray();
         }
 
