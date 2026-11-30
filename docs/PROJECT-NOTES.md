@@ -35,7 +35,7 @@ From it we made, in order:
 - **Design canvas (claude.ai):** https://claude.ai/artifact/VFhJ6LGcCpH65fQHZgkVUK
   The same files are in `Aegis-DNS-complete.zip` → `design/canvas/` (`.dc.html` files plus `canvas.json`).
 
-## What the app does (v3.0.1)
+## What the app does (v3.1.0)
 
 - Finds connected adapters (skips VPN adapters), remembers their old DNS, sets Quad9.
 - IPv6 servers only when the adapter has a global IPv6 address and an IPv6 gateway.
@@ -60,7 +60,7 @@ From it we made, in order:
   is sized with `Theme.Place` / `Theme.S` and every font with `Theme.F`. Forms use
   `AutoScaleMode.None`; never use `AutoScaleMode.Dpi`. To test another scale, set
   `AEGIS_SCALE=1.5` before starting the app.
-- Theme (unreleased): Settings → Theme offers Match Windows (default), Light or Dark, saved as
+- Theme (3.1.0): Settings → Theme offers Match Windows (default), Light or Dark, saved as
   `theme=system|light|dark` in the settings file. Match Windows reads
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`
   (missing means dark) and follows changes live via `SystemEvents.UserPreferenceChanged`.
@@ -76,8 +76,7 @@ From it we made, in order:
   it to the PDF with headless Chrome (fonts: Inter, DejaVu Sans Mono).
 - `guide/img/s1–s4.png` are the Windows 10 Control Panel screenshots. `guide/img/app-*.png` are
   the app's real screens captured under Mono at `AEGIS_SCALE=2`, with the network tile set to
-  "Wi-Fi". Recapture them if the main or settings window changes. The settings screenshot
-  doesn't show the new Theme row yet: recapture it when the light theme is released.
+  "Wi-Fi". Recapture them if the main or settings window changes (current as of 3.1.0).
 - Inside pages use a deeper violet (#6D4BD8) for text, because #A78BFA is too pale on white paper.
 
 ## Code map
@@ -106,7 +105,8 @@ From it we made, in order:
 ## Not done yet / known gaps
 
 - **Windows testing:** 3.0.1 runs on Sarroxan's Windows PC and looks right after the
-  scaling fix. A full feature-by-feature check hasn't been written down yet. Worth
+  scaling fix. 3.1.0's light theme was only checked under Mono: the title bar colour, reading
+  Windows' light/dark setting and switching live haven't been tried on Windows yet. A full feature-by-feature check hasn't been written down yet. Worth
   confirming: turn on, check the Encrypted tile, restart if asked, turn on "Keep me
   protected" and restart, turn off and check the internet still works.
 - No code-signing certificate, so Windows SmartScreen warns on first run.

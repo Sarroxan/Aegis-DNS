@@ -200,6 +200,7 @@ def pages():
   <div class="opt"><h3>Encrypt my DNS</h3><p>On by default. Stops your internet provider seeing which websites you look up. Needs Windows 11.</p></div>
   <div class="opt"><h3>Keep me protected</h3><p>Starts with Windows and sits in the tray. If a new network or VPN switches DNS away from Quad9, it switches it back. Keep the app in the same folder.</p></div>
   <div class="opt"><h3>Quad9 service</h3><p><b>Standard</b> is the most private and right for most people. <b>Better streaming</b> also blocks harmful sites and can speed up video.</p></div>
+  <div class="opt"><h3>Theme</h3><p><b>Match Windows</b> follows your Windows light or dark setting. Or pick <b>Light</b> or <b>Dark</b>.</p></div>
   <div class="opt"><h3>Check it's working</h3><p>The link at the bottom left opens <span class="link">on.quad9.net</span>, which confirms you're using Quad9.</p></div>
   <div class="opt"><h3>Turning it off</h3><p>Click <span class="ui">Turn off protection</span>. Your previous DNS settings come back exactly as they were.</p></div>
  </div>

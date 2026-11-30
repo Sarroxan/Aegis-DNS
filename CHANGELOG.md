@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.1.0
 - Light theme. Settings → Theme: Match Windows (the default), Light or Dark. With Match Windows, the app switches when Windows does
 
 ## 3.0.1
