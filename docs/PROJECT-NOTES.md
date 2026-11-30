@@ -35,7 +35,9 @@ From it we made, in order:
 - **Design canvas (claude.ai):** https://claude.ai/artifact/VFhJ6LGcCpH65fQHZgkVUK
   The same files are in `design/canvas/` (`.dc.html` files plus `canvas.json`).
 
-## What the app does (v3.0.0)
+## What the app does (v3.0.1)
+
+- 3.0.1: the app scales itself (Theme.K, Theme.Place, Theme.F) so it looks right at 125%/150%.
 
 - Finds connected adapters (skips VPN adapters), remembers their old DNS, sets Quad9.
 - IPv6 servers only when the adapter has a global IPv6 address and an IPv6 gateway.
@@ -82,8 +84,8 @@ From it we made, in order:
 - No code-signing certificate, so Windows SmartScreen warns on first run.
 - The PDF guide still says "Quad9 DNS" and uses the teal look; it could be restyled
   violet and branded Aegis DNS (generator: `guide/make.py`).
-- Repository on GitHub: create an empty `Sarroxan/aegis-dns` and push this folder
-  (`git remote add origin https://github.com/Sarroxan/aegis-dns.git && git push -u origin main`).
+- Repository: https://github.com/Sarroxan/Aegis-DNS. Push to `main` to build;
+  push a tag like `v3.0.2` to publish a release with the zip.
 
 ## Ideas for later
 
