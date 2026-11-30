@@ -29,9 +29,35 @@ namespace AegisDns
         public static readonly Color WarnBg = Color.FromArgb(0x2A, 0x22, 0x10);
         public static readonly Color WarnLine = Color.FromArgb(0x4A, 0x3B, 0x14);
 
+        // Screen scale: 1 = 100%, 1.5 = 150% Windows scaling. Set once at start-up.
+        public static float K = 1f;
+        public static int S(float v) { return (int)Math.Round(v * K); }
+        public static void Place(Control c, int x, int y, int w, int h) { c.SetBounds(S(x), S(y), S(w), S(h)); }
+
+        // Sizes are given in points at 100% and turned into pixels at the current scale,
+        // so text always grows and shrinks together with the layout.
         public static Font F(float size, FontStyle style = FontStyle.Regular, string face = "Segoe UI")
         {
-            return new Font(face, size, style, GraphicsUnit.Point);
+            return new Font(face, size * 96f / 72f * K, style, GraphicsUnit.Pixel);
+        }
+
+        // Works out the scale for this screen, shrinking it if the window wouldn't fit.
+        public static void InitScale(int designHeight)
+        {
+            float dpi = 96f;
+            try { using (var g = Graphics.FromHwnd(IntPtr.Zero)) dpi = g.DpiX; } catch { }
+            float k = dpi / 96f;
+            try
+            {
+                var wa = Screen.PrimaryScreen.WorkingArea;
+                float fit = (wa.Height - 60f) / designHeight;  // leave room for the title bar
+                if (fit < k) k = fit;
+            }
+            catch { }
+            K = Math.Max(0.75f, k);
+            // For testing: set AEGIS_SCALE=1.5 to force a scale
+            float forced;
+            if (float.TryParse(Environment.GetEnvironmentVariable("AEGIS_SCALE") ?? "", System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out forced) && forced > 0.5f && forced < 4f) K = forced;
         }
 
         public static GraphicsPath Round(RectangleF r, float rad)
@@ -259,21 +285,20 @@ namespace AegisDns
         {
             Text = title;
             Font = Theme.F(10f);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            AutoScaleDimensions = new SizeF(96f, 96f);
+            AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
             BackColor = Theme.Bg; ForeColor = Theme.Ink;
-            int w = 440;
-            Size need = TextRenderer.MeasureText(message, Font, new Size(w - 48, 2000), TextFormatFlags.WordBreak);
-            ClientSize = new Size(w, need.Height + 64 + 70);
+            int w = 460;
+            Size need = TextRenderer.MeasureText(message, Font, new Size(Theme.S(w - 56), 4000), TextFormatFlags.WordBreak);
+            ClientSize = new Size(Theme.S(w), need.Height + Theme.S(68 + 84));
             var head = new Label { Text = title, Font = Theme.F(13f, FontStyle.Bold, "Segoe UI Semibold"), ForeColor = Theme.Ink, BackColor = Theme.Bg, AutoSize = false };
-            head.SetBounds(24, 20, w - 48, 30);
+            Theme.Place(head, 28, 22, w - 56, 32);
             var body = new Label { Text = message, ForeColor = Theme.TitleInk, BackColor = Theme.Bg, AutoSize = false };
-            body.SetBounds(24, 60, w - 48, need.Height + 4);
+            body.SetBounds(Theme.S(28), Theme.S(66), Theme.S(w - 56), need.Height + Theme.S(4));
             var ok = new PillButton { Text = "OK", Font = Theme.F(10f, FontStyle.Bold) };
-            ok.SetBounds(w - 24 - 120, ClientSize.Height - 24 - 40, 120, 40);
+            ok.SetBounds(Theme.S(w - 28 - 120), ClientSize.Height - Theme.S(28 + 42), Theme.S(120), Theme.S(42));
             ok.Click += (s, e) => Close();
             Controls.AddRange(new Control[] { head, body, ok });
             AcceptButton = null;

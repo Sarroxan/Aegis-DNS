@@ -15,8 +15,8 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Aegis DNS")]
 [assembly: System.Reflection.AssemblyProduct("Aegis DNS")]
 [assembly: System.Reflection.AssemblyDescription("Switch this PC to Quad9 DNS servers")]
-[assembly: System.Reflection.AssemblyVersion("3.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("3.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("3.0.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("3.0.1.0")]
 
 namespace AegisDns
 {
@@ -49,9 +49,9 @@ namespace AegisDns
             startHidden = hidden;
             Text = "Aegis DNS";
             Font = Theme.F(10f);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            AutoScaleDimensions = new SizeF(96f, 96f);
-            ClientSize = new Size(520, 712);
+            AutoScaleMode = AutoScaleMode.None;
+            k = Theme.K;
+            ClientSize = new Size(S(520), S(736));
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -60,30 +60,30 @@ namespace AegisDns
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
-            gear.SetBounds(476, 12, 32, 32);
+            Theme.Place(gear, 476, 12, 32, 32);
             gear.Click += (s, e) => OpenSettings();
             Controls.Add(gear);
 
-            toggleBtn.SetBounds(32, 404, 456, 56);
+            Theme.Place(toggleBtn, 32, 420, 456, 56);
             toggleBtn.Font = Theme.F(12f, FontStyle.Bold);
             toggleBtn.Text = "Checking…";
             toggleBtn.Enabled = false;
             toggleBtn.Click += (s, e) => Toggle();
             Controls.Add(toggleBtn);
 
-            banner.SetBounds(32, 590, 456, 44);
+            Theme.Place(banner, 32, 612, 456, 44);
             banner.Font = Theme.F(9.5f);
             banner.Visible = false;
             banner.Click += (s, e) => ShowWarnings();
             Controls.Add(banner);
 
-            checkLink.SetBounds(28, 662, 220, 28);
+            Theme.Place(checkLink, 28, 686, 220, 28);
             checkLink.Font = Theme.F(10f);
             checkLink.Text = "Check it’s working";
             checkLink.Click += (s, e) => Open("https://on.quad9.net");
             Controls.Add(checkLink);
 
-            reportLink.SetBounds(272, 662, 220, 28);
+            Theme.Place(reportLink, 272, 686, 220, 28);
             reportLink.Font = Theme.F(10f);
             reportLink.Text = "Report a blocked site";
             reportLink.Click += (s, e) => Open("https://quad9.net/support/");
@@ -95,7 +95,7 @@ namespace AegisDns
                 if (busy || checking) { spin = (spin + 6) % 360; dirty = true; }
                 if (Math.Abs(glow - glowTarget) > 0.01f) { glow += (glowTarget - glow) * 0.12f; dirty = true; }
                 else if (glow != glowTarget) { glow = glowTarget; dirty = true; }
-                if (dirty) Invalidate(new Rectangle(0, 0, ClientSize.Width, S(400)));
+                if (dirty) Invalidate(new Rectangle(0, 0, ClientSize.Width, S(420)));
                 if (!busy && !checking && glow == glowTarget) anim.Stop();
             };
 
@@ -116,7 +116,6 @@ namespace AegisDns
         {
             base.OnHandleCreated(e);
             DarkTitleBar.Apply(Handle);
-            using (var g = CreateGraphics()) k = g.DpiX / 96f;
             BeginInvoke(new Action(Startup));
         }
 
@@ -336,7 +335,7 @@ namespace AegisDns
             Theme.DrawAspis(g, new RectangleF(22 * s, 15 * s, 26 * s, 26 * s));
             Theme.Text(g, "Aegis DNS", Theme.F(9.5f), new Rectangle(S(56), S(16), S(300), S(24)), Theme.TitleInk, TextFormatFlags.VerticalCenter);
 
-            var c = new PointF(W / 2f, 196 * s);
+            var c = new PointF(W / 2f, 200 * s);
             if (glow > 0.01f)
             {
                 float gr = 190 * s;
@@ -384,16 +383,16 @@ namespace AegisDns
                 }
             }
 
-            Theme.Text(g, title, Theme.F(20f, FontStyle.Bold, "Segoe UI Semibold"), new Rectangle(S(24), S(318), W - S(48), S(40)), Theme.Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-            Theme.Text(g, sub, Theme.F(10.5f), new Rectangle(S(24), S(360), W - S(48), S(26)), subColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-            Theme.Text(g, progress, Theme.F(9f), new Rectangle(S(24), S(466), W - S(48), S(24)), progressColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            Theme.Text(g, title, Theme.F(20f, FontStyle.Bold, "Segoe UI Semibold"), new Rectangle(S(24), S(332), W - S(48), S(40)), Theme.Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            Theme.Text(g, sub, Theme.F(10.5f), new Rectangle(S(24), S(374), W - S(48), S(26)), subColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            Theme.Text(g, progress, Theme.F(9f), new Rectangle(S(24), S(484), W - S(48), S(24)), progressColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
 
-            float tx = 32 * s, ty = 500 * s, tw = (456 * s - 20 * s) / 3f, th = 76 * s;
+            float tx = 32 * s, ty = 520 * s, tw = (456 * s - 20 * s) / 3f, th = 76 * s;
             DrawTile(g, new RectangleF(tx, ty, tw, th), "NETWORK", tNetwork, Theme.Ink);
             DrawTile(g, new RectangleF(tx + tw + 10 * s, ty, tw, th), "DNS", tDns, Theme.Ink);
             DrawTile(g, new RectangleF(tx + (tw + 10 * s) * 2, ty, tw, th), "ENCRYPTED", tEnc, tEncColor);
 
-            using (var p = new Pen(Theme.Line)) g.DrawLine(p, 0, 650 * s, W, 650 * s);
+            using (var p = new Pen(Theme.Line)) g.DrawLine(p, 0, 674 * s, W, 674 * s);
         }
 
         void DrawTile(Graphics g, RectangleF r, string label, string value, Color valueColor)
@@ -591,9 +590,8 @@ namespace AegisDns
         {
             Text = "Aegis DNS settings";
             Font = Theme.F(10f);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            AutoScaleDimensions = new SizeF(96f, 96f);
-            ClientSize = new Size(460, 520);
+            AutoScaleMode = AutoScaleMode.None;
+            ClientSize = new Size(Theme.S(460), Theme.S(540));
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
@@ -619,16 +617,16 @@ namespace AegisDns
                 keep);
             keep.CheckedChanged += (s, e) => Settings.KeepProtected = keep.Checked;
 
-            Add(new Label { Text = "QUAD9 SERVICE", Font = Theme.F(7.5f, FontStyle.Bold), ForeColor = Theme.Muted }, 24, 272, 300, 18);
+            Add(new Label { Text = "QUAD9 SERVICE", Font = Theme.F(7.5f, FontStyle.Bold), ForeColor = Theme.Muted }, 24, 274, 300, 18);
             var std = new OptionCard { Title = "Standard (recommended)", Description = "Blocks harmful sites. Most private.", Selected = Settings.Svc.Key == "standard" };
             var ecs = new OptionCard { Title = "Better streaming", Description = "Also blocks harmful sites. Can speed up video.", Selected = Settings.Svc.Key == "ecs" };
-            std.SetBounds(24, 296, 412, 64); ecs.SetBounds(24, 368, 412, 64);
+            Theme.Place(std, 24, 300, 412, 68); Theme.Place(ecs, 24, 378, 412, 68);
             std.Picked += (s, e) => { ecs.Selected = false; Settings.Svc = Service.Standard; };
             ecs.Picked += (s, e) => { std.Selected = false; Settings.Svc = Service.Ecs; };
             Controls.Add(std); Controls.Add(ecs);
 
             var done = new PillButton { Text = "Done", Font = Theme.F(10.5f, FontStyle.Bold) };
-            done.SetBounds(24, 452, 412, 46);
+            Theme.Place(done, 24, 470, 412, 48);
             done.Click += (s, e) => Close();
             Controls.Add(done);
         }
@@ -638,7 +636,7 @@ namespace AegisDns
             Add(new Label { Text = title, Font = Theme.F(10.5f, FontStyle.Bold) }, 24, y, 320, 24);
             var d = new Label { Text = desc, Font = Theme.F(9f), ForeColor = Theme.Muted };
             Add(d, 24, y + 26, 330, 58);
-            sw.SetBounds(388, y + 2, 48, 26);
+            Theme.Place(sw, 388, y + 2, 48, 26);
             Controls.Add(sw);
         }
 
@@ -647,7 +645,7 @@ namespace AegisDns
             l.AutoSize = false;
             l.BackColor = Theme.Bg;
             if (l.ForeColor == SystemColors.ControlText) l.ForeColor = Theme.Ink;
-            l.SetBounds(x, y, w, h);
+            Theme.Place(l, x, y, w, h);
             Controls.Add(l);
         }
 
@@ -689,6 +687,7 @@ namespace AegisDns
                     return;
                 }
                 Settings.Load();
+                Theme.InitScale(736);
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 var form = new MainForm(tray);
