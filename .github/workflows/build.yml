@@ -34,7 +34,34 @@ jobs:
           name: Aegis-DNS
           path: Aegis-DNS.zip
 
-      - name: Publish release
+      # Works out the version from MainForm.cs and whether it has been released yet
+      - name: Check version
+        id: version
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $m = Select-String -Path src/AegisDns/MainForm.cs -Pattern 'AssemblyVersion\("(\d+\.\d+\.\d+)\.\d+"\)'
+          $v = $m.Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+          gh release view "v$v" --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) { "exists=true" >> $env:GITHUB_OUTPUT } else { "exists=false" >> $env:GITHUB_OUTPUT }
+          exit 0
+
+      # A new version number on main publishes a release automatically
+      - name: Publish new version
+        if: steps.version.outputs.exists == 'false'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          name: Aegis DNS ${{ steps.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          files: Aegis-DNS.zip
+          generate_release_notes: true
+
+      # Releases made by hand on GitHub (or tags pushed from Git) get the zip too
+      - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:

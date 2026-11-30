@@ -47,11 +47,7 @@ Every push to `main` is built automatically on Windows by GitHub Actions.
 
 ## Making a release
 
-1. Bump the version in `src/AegisDns/MainForm.cs` and add an entry to `CHANGELOG.md`.
-2. On GitHub, go to **Releases → Draft a new release**, create a tag such as `v3.0.2`, and click **Publish release**.
-3. About two minutes later the build attaches `Aegis-DNS.zip` to the release.
-
-Pushing a `v*` tag from Git does the same thing.
+Bump the version in `src/AegisDns/MainForm.cs` (`AssemblyVersion`), add an entry to `CHANGELOG.md`, and push to `main`. When the build sees a version that hasn't been released yet, it publishes the release and attaches `Aegis-DNS.zip` by itself.
 
 ## Project layout
 

@@ -85,8 +85,8 @@ From it we made, in order:
 - The PDF guide still says "Quad9 DNS" and uses the teal look; it could be restyled
   violet and branded Aegis DNS (generator: `guide/make.py`).
 - Repository: https://github.com/Sarroxan/Aegis-DNS. Push to `main` to build;
-  publish a release on GitHub (Releases → Draft a new release, tag like `v3.0.2`)
-  and the build attaches the zip to it.
+  bump AssemblyVersion in MainForm.cs and push: the build publishes
+  the release with the zip automatically (no tag push needed).
 
 ## Ideas for later
 
