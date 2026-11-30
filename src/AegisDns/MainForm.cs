@@ -212,6 +212,8 @@ namespace AegisDns
 
         void OnNetworkSettled()
         {
+            // Between Wi-Fi networks: pick a fresh random address if Aegis DNS manages it
+            new Thread(() => { try { Privacy.OnNetworkChanged(); } catch { } }) { IsBackground = true }.Start();
             if (busy) return;
             if (Settings.WantProtected)
             {
@@ -704,7 +706,7 @@ namespace AegisDns
 
             var wifi = new ToggleSwitch { Checked = Settings.RandomWifi, AccessibleName = "Random Wi-Fi address" };
             Row(388, "Random Wi-Fi address",
-                "Uses a different hardware address on each Wi-Fi network, so networks can’t recognise your PC. Starts the next time you connect.",
+                "A different hardware address for each Wi-Fi network, so networks can’t recognise your PC. If Windows can’t do it, Aegis DNS uses the Wi-Fi driver.",
                 wifi);
             wifi.CheckedChanged += (s, e) => Settings.RandomWifi = wifi.Checked;
 

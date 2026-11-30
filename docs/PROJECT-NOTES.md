@@ -80,12 +80,24 @@ From it we made, in order:
     `DnsOverHttpsTemplates` under `SOFTWARE\Policies\Google\Chrome`, `Microsoft\Edge` and
     `BraveSoftware\Brave`; Firefox `SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS`
     `Enabled`, `ProviderURL`, `Fallback`. Browser warnings are skipped while this is on.
-  - Random Wi-Fi address: `netsh wlan set/show randomization`. Only changed when the current
-    state can be read (English output), so it can always be put back.
+  - Random Wi-Fi address: first `netsh wlan set/show randomization` (only changed when the
+    current state can be read, i.e. English output, so it can always be put back). If that isn't
+    available, the driver fallback writes a random locally administered address (second hex
+    digit 2/6/A/E) to `NetworkAddress` in the adapter's key under
+    `Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}\NNNN` (found by `NetCfgInstanceId`,
+    only if `Ndi\Params\NetworkAddress` exists), restarts the adapter, and checks the address
+    really changed. If the driver ignored it, it's put back and marked `priv.macfail|{GUID}` so it
+    isn't retried until the option is turned off and on. A new address is picked between
+    networks: once an address has been used on a network (`priv.macused|`), the next time Wi-Fi
+    is disconnected (`Privacy.OnNetworkChanged`, needs the app running, e.g. Keep me protected).
+    It never changes while connected, so it doesn't cut you off.
   - Every registry value is saved first in the settings file as `priv.reg|<path>|<name>` =
     `none`, `dword:N` or `sz:text`, and keys the app creates are noted as `priv.newkey|<path>`
     so they're removed again if left empty. A Mono test of apply/change/undo passed.
   - IPv6 privacy addresses: warning only, from `netsh interface ipv6 show privacy`.
+- Warnings (shown while protected): hidden-network Wi-Fi profiles (`netsh wlan export profile`
+  without keys, look for `<nonBroadcast>true`, cached 10 minutes) and a PC name containing the
+  user's name (`Environment.MachineName` vs `Environment.UserName`). Both only advise.
 
 ## The PDF guide
 

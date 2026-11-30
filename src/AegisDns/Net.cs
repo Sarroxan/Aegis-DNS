@@ -319,9 +319,73 @@ namespace AegisDns
         public static List<Warning> Warnings()
         {
             var list = BrowserWarnings();
-            var w = Ipv6PrivacyWarning();
-            if (w != null) list.Add(w);
+            foreach (var w in new[] { Ipv6PrivacyWarning(), HiddenNetworkWarning(), PcNameWarning() })
+                if (w != null) list.Add(w);
             return list;
+        }
+
+        // Saved Wi-Fi networks set to "connect even if not broadcasting" make Windows call out
+        // their names everywhere. Read from an export of the profiles (no passwords), cached for 10 minutes.
+        static Warning hiddenCache; static DateTime hiddenAt = DateTime.MinValue;
+        static Warning HiddenNetworkWarning()
+        {
+            if (DateTime.UtcNow - hiddenAt < TimeSpan.FromMinutes(10)) return hiddenCache;
+            hiddenAt = DateTime.UtcNow;
+            hiddenCache = null;
+            string dir = Path.Combine(Path.GetTempPath(), "aegis-dns-wlan-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(dir);
+                Run(Sys("netsh.exe"), "wlan export profile folder=\"" + dir + "\"", false);
+                var names = HiddenNetworks(Directory.GetFiles(dir, "*.xml").Select(f => File.ReadAllText(f)));
+                if (names.Count > 0)
+                    hiddenCache = new Warning
+                    {
+                        Title = names.Count == 1 ? "A saved Wi-Fi network gives away its name" : "Saved Wi-Fi networks give away their names",
+                        Fix = "Windows is set to look for " + string.Join(", ", names.Select(x => "“" + x + "”")) + " even when it isn’t broadcasting. " +
+                              "So your PC calls out " + (names.Count == 1 ? "that name" : "those names") + " wherever you go, and anyone nearby can see it.\n\n" +
+                              "To stop it, open Command Prompt as administrator and run this for each network:\n" +
+                              "netsh wlan set profileparameter name=\"" + names[0] + "\" nonBroadcast=no\n\n" +
+                              "Only keep it on for a network that really is hidden, and you can't change the router."
+                    };
+            }
+            catch { }
+            finally { try { Directory.Delete(dir, true); } catch { } }
+            return hiddenCache;
+        }
+
+        public static List<string> HiddenNetworks(IEnumerable<string> profileXml)
+        {
+            var list = new List<string>();
+            foreach (var xml in profileXml)
+            {
+                if (!Regex.IsMatch(xml, @"<nonBroadcast>\s*true\s*</nonBroadcast>", RegexOptions.IgnoreCase)) continue;
+                var m = Regex.Match(xml, @"<name>([^<]*)</name>");
+                if (m.Success) list.Add(System.Net.WebUtility.HtmlDecode(m.Groups[1].Value));
+            }
+            return list.Distinct().ToList();
+        }
+
+        // Windows sends the PC's name to every network. Warn if it contains the user's name.
+        static Warning PcNameWarning()
+        {
+            string pc = Environment.MachineName;
+            if (!NameLooksPersonal(pc, Environment.UserName)) return null;
+            return new Warning
+            {
+                Title = "Your PC’s name includes your name",
+                Fix = "Windows sends your PC’s name, “" + pc + "”, to every network you join, so anyone running the network can see it.\n\n" +
+                      "To change it, go to Settings > System > About > Rename this PC. Pick something general, then restart.\n\n" +
+                      "If other devices connect to this PC by name, they’ll need the new name."
+            };
+        }
+
+        public static bool NameLooksPersonal(string pc, string user)
+        {
+            if (string.IsNullOrEmpty(pc) || string.IsNullOrEmpty(user)) return false;
+            foreach (var part in Regex.Split(user, @"[^A-Za-z]+"))
+                if (part.Length >= 3 && pc.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            return false;
         }
 
         // IPv6 "temporary addresses" change your address regularly. Windows turns them on by default.
@@ -452,7 +516,14 @@ namespace AegisDns
         const string Reg = "priv.reg|", NewKey = "priv.newkey|", Wifi = "priv.wifi|";
 
         // Applies the options that are on and undoes the ones that are off. Returns a note for the user, or "".
+        static readonly object Gate = new object();
+
         public static string Apply(List<Adapter> adapters, Service s)
+        {
+            lock (Gate) return ApplyLocked(adapters, s);
+        }
+
+        static string ApplyLocked(List<Adapter> adapters, Service s)
         {
             bool strict = Settings.RequireEncryption;
             string note = "";
@@ -482,7 +553,7 @@ namespace AegisDns
             }
             else UndoBrowsers();
 
-            if (Settings.RandomWifi) { if (!WifiOn()) note = " Random Wi-Fi addresses aren’t supported on this PC."; }
+            if (Settings.RandomWifi) note += WifiOn();
             else UndoWifi();
 
             Settings.Save();
@@ -491,10 +562,24 @@ namespace AegisDns
 
         public static void UndoAll()
         {
-            UndoLeaks();
-            UndoBrowsers();
-            UndoWifi();
-            Settings.Save();
+            lock (Gate)
+            {
+                UndoLeaks();
+                UndoBrowsers();
+                UndoWifi();
+                Settings.Save();
+            }
+        }
+
+        // Called after the network changes: picks a fresh Wi-Fi address between networks
+        public static void OnNetworkChanged()
+        {
+            lock (Gate)
+            {
+                if (!Settings.RandomWifi || !Settings.WantProtected) return;
+                WifiOn();
+                Settings.Save();
+            }
         }
 
         static void UndoLeaks()
@@ -610,11 +695,17 @@ namespace AegisDns
         }
 
         // ---------- random Wi-Fi hardware addresses ----------
+        // First choice: Windows' own "random hardware addresses". If the adapter doesn't support
+        // that, Aegis DNS sets a random address through the Wi-Fi driver ("Network Address"),
+        // and picks a new one between networks, when Wi-Fi isn't connected.
 
-        static List<string> WifiAdapters()
+        const string MacAddr = "priv.mac|", MacUsed = "priv.macused|", MacFail = "priv.macfail|";
+        const string NetClass = @"SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}";
+
+        static List<NetworkInterface> WifiAdapters()
         {
-            try { return NetworkInterface.GetAllNetworkInterfaces().Where(n => n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211).Select(n => n.Name).ToList(); }
-            catch { return new List<string>(); }
+            try { return NetworkInterface.GetAllNetworkInterfaces().Where(n => n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211).ToList(); }
+            catch { return new List<NetworkInterface>(); }
         }
 
         // "on", "off", or null if Windows didn't say (then Aegis DNS leaves it alone)
@@ -638,22 +729,60 @@ namespace AegisDns
             catch { }
         }
 
-        // Returns false if there's Wi-Fi but random addresses couldn't be confirmed on any of it
-        static bool WifiOn()
+        // Returns a note for the user, or "".
+        static string WifiOn()
         {
-            var names = WifiAdapters();
-            if (names.Count == 0) return true;
-            bool any = false;
-            foreach (var name in names)
+            var notes = new List<string>();
+            foreach (var ni in WifiAdapters())
             {
-                if (Settings.Get(Wifi + name, null) != null) { any = true; continue; }  // already turned on by Aegis DNS
-                string state = WifiState(name);
-                if (state == "on") { any = true; continue; }
-                if (state != "off") continue;
-                SetWifi(name, true);
-                if (WifiState(name) == "on") { Settings.Set(Wifi + name, "off"); any = true; }
+                string name = ni.Name;
+                if (Settings.Get(Wifi + name, null) == null && Settings.Get(MacAddr + ni.Id, null) == null)
+                {
+                    string state = WifiState(name);
+                    if (state == "on") continue;  // Windows already does it
+                    if (state == "off")
+                    {
+                        SetWifi(name, true);
+                        if (WifiState(name) == "on") { Settings.Set(Wifi + name, "off"); continue; }
+                    }
+                }
+                else if (Settings.Get(Wifi + name, null) != null) continue;  // turned on by Aegis DNS before
+
+                // Windows can't do it on this adapter: use the driver instead
+                string n = DriverAddress(ni);
+                if (n.Length > 0) notes.Add(n);
             }
-            return any;
+            return notes.Count > 0 ? " " + notes[0] : "";
+        }
+
+        static string DriverAddress(NetworkInterface ni)
+        {
+            string id = ni.Id;
+            if (Settings.Get(MacFail + id, null) != null) return "This Wi-Fi adapter can’t use a random address.";
+            string cls = FindClassKey(id);
+            if (cls == null || !DriverSupportsAddress(cls)) return "This Wi-Fi adapter can’t use a random address.";
+
+            bool connected = ni.OperationalStatus == OperationalStatus.Up;
+            bool have = Settings.Get(MacAddr + id, null) != null;
+            if (have && connected) { Settings.Set(MacUsed + id, "1"); return ""; }           // in use on this network: keep it
+            if (have && Settings.Get(MacUsed + id, null) == null) return "";              // not used on any network yet
+
+            // Pick and apply a new address
+            string mac = RandomMac();
+            Put(cls, "NetworkAddress", mac, RegistryValueKind.String);
+            RestartAdapter(ni.Name);
+            if (WaitForAddress(id, mac))
+            {
+                Settings.Set(MacAddr + id, mac);
+                Settings.Remove(MacUsed + id);
+                return "";
+            }
+            // The driver ignored it: put the real address back and don't try again
+            Undo(cls, "NetworkAddress");
+            RestartAdapter(ni.Name);
+            Settings.Remove(MacAddr + id); Settings.Remove(MacUsed + id);
+            Settings.Set(MacFail + id, "1");
+            return "This Wi-Fi adapter can’t use a random address.";
         }
 
         static void UndoWifi()
@@ -663,6 +792,76 @@ namespace AegisDns
                 SetWifi(k.Substring(Wifi.Length), false);
                 Settings.Remove(k);
             }
+            foreach (var k in Settings.KeysStarting(MacAddr))
+            {
+                string id = k.Substring(MacAddr.Length);
+                string cls = FindClassKey(id);
+                if (cls != null) Undo(cls, "NetworkAddress");
+                var ni = WifiAdapters().FirstOrDefault(n => n.Id == id);
+                if (ni != null) RestartAdapter(ni.Name);
+                Settings.Remove(k); Settings.Remove(MacUsed + id);
+            }
+            foreach (var k in Settings.KeysStarting(MacFail)) Settings.Remove(k);  // try again next time it's turned on
+        }
+
+        // The driver's settings key for an adapter, found by its GUID
+        public static string FindClassKey(string id)
+        {
+            try
+            {
+                using (var cls = Hklm.OpenSubKey(NetClass))
+                {
+                    if (cls == null) return null;
+                    foreach (var sub in cls.GetSubKeyNames())
+                    {
+                        try
+                        {
+                            using (var k = cls.OpenSubKey(sub))
+                                if (k != null && string.Equals(k.GetValue("NetCfgInstanceId") as string, id, StringComparison.OrdinalIgnoreCase))
+                                    return NetClass + "\\" + sub;
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        static bool DriverSupportsAddress(string cls)
+        {
+            try { using (var k = Hklm.OpenSubKey(cls + @"\Ndi\Params\NetworkAddress")) return k != null; }
+            catch { return false; }
+        }
+
+        // A random "locally administered" unicast address, e.g. 0A1B2C3D4E5F. Many Wi-Fi drivers
+        // only accept these (second hex digit 2, 6, A or E).
+        public static string RandomMac()
+        {
+            var b = new byte[6];
+            using (var rng = new System.Security.Cryptography.RNGCryptoServiceProvider()) rng.GetBytes(b);
+            b[0] = (byte)((b[0] & 0xFC) | 0x02);
+            return string.Concat(b.Select(x => x.ToString("X2")));
+        }
+
+        static void RestartAdapter(string name)
+        {
+            Net.PowerShell("Restart-NetAdapter -Name '" + name.Replace("'", "''") + "' -Confirm:$false");
+        }
+
+        static bool WaitForAddress(string id, string mac)
+        {
+            for (int i = 0; i < 30; i++)
+            {
+                try
+                {
+                    var ni = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.Id == id);
+                    if (ni != null && string.Equals(ni.GetPhysicalAddress().ToString(), mac, StringComparison.OrdinalIgnoreCase)) return true;
+                }
+                catch { }
+                System.Threading.Thread.Sleep(500);
+            }
+            return false;
         }
     }
 }
