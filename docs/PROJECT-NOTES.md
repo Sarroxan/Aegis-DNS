@@ -10,7 +10,7 @@ Windows: open Control Panel, open the adapter's IPv4 properties, enter
 9.9.9.9 / 149.112.112.112 (and IPv6 2620:fe::fe / 2620:fe::9), click OK.
 
 From it we made, in order:
-1. A corrected, designed PDF of the guide (`docs/Quad9 DNS Setup Guide.pdf`).
+1. A corrected, designed PDF of the guide, now `docs/Aegis DNS Setup Guide.pdf` (generator: `guide/make.py`).
 2. A PowerShell script that does the guide's steps (`scripts/`).
 3. A portable Windows app, first called "Quad9 DNS", then "Sarroxan's DNS", now **Aegis DNS**.
 
@@ -61,6 +61,17 @@ From it we made, in order:
   `AutoScaleMode.None`; never use `AutoScaleMode.Dpi`. To test another scale, set
   `AEGIS_SCALE=1.5` before starting the app.
 
+## The PDF guide
+
+- `docs/Aegis DNS Setup Guide.pdf`, 8 pages, violet Aegis look. Cover, before you start,
+  the Aegis DNS app (pages 3–4), Control Panel by hand (5–7), Windows 11 Settings (8).
+- Built by `guide/make.py`: `python3 guide/make.py --pdf` writes `guide/guide.html` and prints
+  it to the PDF with headless Chrome (fonts: Inter, DejaVu Sans Mono).
+- `guide/img/s1–s4.png` are the Windows 10 Control Panel screenshots. `guide/img/app-*.png` are
+  the app's real screens captured under Mono at `AEGIS_SCALE=2`, with the network tile set to
+  "Wi-Fi". Recapture them if the main or settings window changes.
+- Inside pages use a deeper violet (#6D4BD8) for text, because #A78BFA is too pale on white paper.
+
 ## Code map
 
 - `src/AegisDns/MainForm.cs` – main window, settings window, tray, start-up, `Program.Main`
@@ -90,15 +101,13 @@ From it we made, in order:
   protected" and restart, turn off and check the internet still works.
 - The Visual Studio project file (`AegisDns.csproj`) hasn't been build-tested.
 - No code-signing certificate, so Windows SmartScreen warns on first run.
-- The PDF guide still says "Quad9 DNS" and uses the teal look; it could be restyled
-  violet and branded Aegis DNS (generator: `guide/make.py`).
 
 ## Where things are
 
 - Repository: https://github.com/Sarroxan/Aegis-DNS (public). Releases:
   https://github.com/Sarroxan/Aegis-DNS/releases
 - Not in the repo (in `Aegis-DNS-complete.zip` and the Claude project files): the original
-  `Block_ISP.docx`, the design canvas files, the icon artwork and the PDF guide generator.
+  `Block_ISP.docx`, the design canvas files and the icon artwork.
 
 ## Ideas for later
 

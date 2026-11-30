@@ -55,7 +55,8 @@ Bump the version in `src/AegisDns/MainForm.cs` (`AssemblyVersion`), add an entry
 | --- | --- |
 | `src/AegisDns/` | The app: `MainForm.cs` (windows and tray), `Net.cs` (DNS, encryption, checks), `Controls.cs` (look and controls) |
 | `scripts/` | The original PowerShell script that does the basic switch, with double-click launchers |
-| `docs/` | The Quad9 setup guide (PDF), icon and screenshots |
+| `docs/` | The setup guide (PDF), icon and screenshots |
+| `guide/` | Builds the PDF guide (`python3 guide/make.py --pdf`) |
 
 ## Quad9 addresses used
 
