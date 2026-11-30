@@ -7,6 +7,11 @@
 <p align="center">Switch a Windows PC to <a href="https://quad9.net">Quad9</a> DNS in one click: safer, more private browsing with no setup.</p>
 
 <p align="center">
+  <a href="https://github.com/Sarroxan/Aegis-DNS/actions/workflows/build.yml"><img src="https://github.com/Sarroxan/Aegis-DNS/actions/workflows/build.yml/badge.svg" alt="Build"></a>
+  <a href="https://github.com/Sarroxan/Aegis-DNS/releases/latest"><img src="https://img.shields.io/github/v/release/Sarroxan/Aegis-DNS?label=download" alt="Latest release"></a>
+</p>
+
+<p align="center">
   <img src="docs/screenshots/not-protected.png" width="260" alt="Not protected">
   <img src="docs/screenshots/protected.png" width="260" alt="Protected by Quad9">
   <img src="docs/screenshots/settings.png" width="260" alt="Settings">
@@ -24,7 +29,7 @@
 
 ## Download
 
-Get `Aegis-DNS.zip` from the [Releases](../../releases) page, unzip it, and double-click **Aegis DNS.exe**. Windows will ask for administrator permission, which is needed to change network settings.
+Get `Aegis-DNS.zip` from the [latest release](https://github.com/Sarroxan/Aegis-DNS/releases/latest), unzip it, and double-click **Aegis DNS.exe**. Windows will ask for administrator permission, which is needed to change network settings.
 
 > The app isn't code-signed yet, so the first time Windows may show "Windows protected your PC". Click **More info**, then **Run anyway**.
 
@@ -38,7 +43,15 @@ build.cmd
 
 This uses the C# compiler built into Windows and writes `dist\Aegis DNS.exe`. You can also open `src/AegisDns/AegisDns.csproj` in Visual Studio.
 
-Every push to `main` is built automatically by GitHub Actions. Pushing a tag like `v3.0.0` publishes a release with the zip attached.
+Every push to `main` is built automatically on Windows by GitHub Actions.
+
+## Making a release
+
+1. Bump the version in `src/AegisDns/MainForm.cs` and add an entry to `CHANGELOG.md`.
+2. On GitHub, go to **Releases → Draft a new release**, create a tag such as `v3.0.2`, and click **Publish release**.
+3. About two minutes later the build attaches `Aegis-DNS.zip` to the release.
+
+Pushing a `v*` tag from Git does the same thing.
 
 ## Project layout
 
