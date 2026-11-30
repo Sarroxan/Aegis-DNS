@@ -9,25 +9,93 @@ namespace AegisDns
 {
     static class Theme
     {
-        public static readonly Color Bg = Color.FromArgb(0x0D, 0x0A, 0x1A);
-        public static readonly Color Line = Color.FromArgb(0x1E, 0x18, 0x33);
-        public static readonly Color Tile = Color.FromArgb(0x17, 0x12, 0x28);
-        public static readonly Color TileHover = Color.FromArgb(0x1F, 0x18, 0x36);
-        public static readonly Color Accent = Color.FromArgb(0xA7, 0x8B, 0xFA);
-        public static readonly Color AccentHover = Color.FromArgb(0xC4, 0xB5, 0xFD);
-        public static readonly Color AccentDown = Color.FromArgb(0x8B, 0x6F, 0xF0);
-        public static readonly Color AccentInk = Color.FromArgb(0x1A, 0x0F, 0x3D);
-        public static readonly Color Ink = Color.FromArgb(0xEE, 0xEA, 0xF8);
-        public static readonly Color Muted = Color.FromArgb(0x9A, 0x91, 0xB5);
-        public static readonly Color TitleInk = Color.FromArgb(0xB5, 0xAC, 0xCF);
-        public static readonly Color RingOff = Color.FromArgb(0x3D, 0x35, 0x5A);
-        public static readonly Color InnerOn = Color.FromArgb(0x1F, 0x18, 0x38);
-        public static readonly Color InnerOff = Color.FromArgb(0x14, 0x10, 0x24);
-        public static readonly Color BtnOffBorder = Color.FromArgb(0x2F, 0x28, 0x50);
-        public static readonly Color Bad = Color.FromArgb(0xF8, 0x9A, 0x9A);
-        public static readonly Color Warn = Color.FromArgb(0xFB, 0xCF, 0x6B);
-        public static readonly Color WarnBg = Color.FromArgb(0x2A, 0x22, 0x10);
-        public static readonly Color WarnLine = Color.FromArgb(0x4A, 0x3B, 0x14);
+        // Colours. Dark is the original violet "Shield" look; light is its daytime twin.
+        // Apply() swaps them, and every control paints from these, so a repaint is enough.
+        public static Color Bg, Line, Tile, TileHover, Accent, AccentHover, AccentDown, AccentInk, Glow,
+            Ink, Muted, TitleInk, RingOff, InnerOn, InnerOff, BtnOffBorder, Bad, Warn, WarnBg, WarnLine;
+        public static bool IsDark { get; private set; }
+        public static event Action Changed;
+
+        // The icon keeps its own colours in both themes
+        static readonly Color IconShield = C(0xA78BFA), IconInk = C(0x1A0F3D);
+
+        static Color C(int rgb) { return Color.FromArgb((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF); }
+
+        static Theme() { Apply(true); }
+
+        public static void Apply(bool dark)
+        {
+            IsDark = dark;
+            if (dark)
+            {
+                Bg = C(0x0D0A1A); Line = C(0x1E1833); Tile = C(0x171228); TileHover = C(0x1F1836);
+                Accent = C(0xA78BFA); AccentHover = C(0xC4B5FD); AccentDown = C(0x8B6FF0); AccentInk = C(0x1A0F3D); Glow = C(0xA78BFA);
+                Ink = C(0xEEEAF8); Muted = C(0x9A91B5); TitleInk = C(0xB5ACCF);
+                RingOff = C(0x3D355A); InnerOn = C(0x1F1838); InnerOff = C(0x141024); BtnOffBorder = C(0x2F2850);
+                Bad = C(0xF89A9A); Warn = C(0xFBCF6B); WarnBg = C(0x2A2210); WarnLine = C(0x4A3B14);
+            }
+            else
+            {
+                // Deeper violet for text and buttons, so it stays readable on a light background
+                Bg = C(0xFAF8FF); Line = C(0xE7E2F3); Tile = C(0xF0ECFA); TileHover = C(0xE8E2F8);
+                Accent = C(0x6D4BD8); AccentHover = C(0x8064E6); AccentDown = C(0x5A39C4); AccentInk = C(0xFFFFFF); Glow = C(0xA78BFA);
+                Ink = C(0x17132A); Muted = C(0x5E5875); TitleInk = C(0x4A4463);
+                RingOff = C(0xCFC7E6); InnerOn = C(0xEDE7FD); InnerOff = C(0xF3F0FA); BtnOffBorder = C(0xD9D2EC);
+                Bad = C(0xC62828); Warn = C(0x8A5A00); WarnBg = C(0xFFF4DB); WarnLine = C(0xF0D28A);
+            }
+        }
+
+        // "system" (match Windows), "light" or "dark"
+        public static string Mode
+        {
+            get { var m = Settings.Get("theme", "system"); return m == "light" || m == "dark" ? m : "system"; }
+            set { Settings.Set("theme", value); }
+        }
+
+        // Dark unless the user picked light, or picked "match Windows" and Windows apps are set to light
+        public static bool WantDark()
+        {
+            if (Mode == "light") return false;
+            if (Mode == "dark") return true;
+            return !WindowsUsesLight();
+        }
+
+        static bool WindowsUsesLight()
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+                {
+                    object v = k == null ? null : k.GetValue("AppsUseLightTheme");
+                    return v is int && (int)v != 0;
+                }
+            }
+            catch { return false; }  // older Windows has no setting: keep the original dark look
+        }
+
+        // Switches theme if needed and repaints every open window. Returns true if it changed.
+        public static bool Refresh()
+        {
+            bool dark = WantDark();
+            if (dark == IsDark) return false;
+            Apply(dark);
+            foreach (Form f in Application.OpenForms) Restyle(f);
+            if (Changed != null) Changed();
+            return true;
+        }
+
+        // Labels say which colour they use in Tag: "muted", "title", or nothing for normal text
+        public static void Restyle(Control c)
+        {
+            c.BackColor = Bg;
+            var l = c as Label;
+            if (l != null) l.ForeColor = (l.Tag as string) == "muted" ? Muted : (l.Tag as string) == "title" ? TitleInk : Ink;
+            else c.ForeColor = Ink;
+            foreach (Control child in c.Controls) Restyle(child);
+            var f = c as Form;
+            if (f != null && f.IsHandleCreated) TitleBar.Apply(f.Handle);
+            c.Invalidate(true);
+        }
 
         // Screen scale: 1 = 100%, 1.5 = 150% Windows scaling. Set once at start-up.
         public static float K = 1f;
@@ -83,11 +151,11 @@ namespace AegisDns
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             float k = r.Width / 100f;
-            using (var p = Round(r, 22 * k)) using (var b = new SolidBrush(Line)) g.FillPath(b, p);
+            using (var p = Round(r, 22 * k)) using (var b = new SolidBrush(IsDark ? Line : Tile)) g.FillPath(b, p);
             float cx = r.X + 50 * k, cy = r.Y + 50 * k;
-            using (var b = new SolidBrush(Accent)) g.FillEllipse(b, cx - 34 * k, cy - 34 * k, 68 * k, 68 * k);
-            using (var p = new Pen(AccentInk, 3 * k)) g.DrawEllipse(p, cx - 26 * k, cy - 26 * k, 52 * k, 52 * k);
-            using (var p = new Pen(AccentInk, 7 * k) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            using (var b = new SolidBrush(IconShield)) g.FillEllipse(b, cx - 34 * k, cy - 34 * k, 68 * k, 68 * k);
+            using (var p = new Pen(IconInk, 3 * k)) g.DrawEllipse(p, cx - 26 * k, cy - 26 * k, 52 * k, 52 * k);
+            using (var p = new Pen(IconInk, 7 * k) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
                 g.DrawLines(p, new[] { new PointF(r.X + 38 * k, r.Y + 64 * k), new PointF(r.X + 50 * k, r.Y + 35 * k), new PointF(r.X + 62 * k, r.Y + 64 * k) });
         }
     }
@@ -232,6 +300,61 @@ namespace AegisDns
         }
     }
 
+    // A row of options where one is picked, like "Match Windows | Light | Dark"
+    class ChoiceStrip : DarkControl
+    {
+        public string[] Options = new string[0];
+        int sel, hot = -1;
+        public event EventHandler Picked;
+        public int Selected { get { return sel; } set { sel = value; AccessibleDescription = sel >= 0 && sel < Options.Length ? Options[sel] : ""; Invalidate(); } }
+
+        RectangleF Seg(int i)
+        {
+            float w = (Width - 2f) / Options.Length;
+            return new RectangleF(1 + i * w, 1, w, Height - 3);
+        }
+        int HitTest(Point p) { for (int i = 0; i < Options.Length; i++) if (Seg(i).Contains(p)) return i; return -1; }
+        void Pick(int i)
+        {
+            if (i < 0 || i >= Options.Length || i == sel) return;
+            Selected = i;
+            if (Picked != null) Picked(this, EventArgs.Empty);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e) { int h = HitTest(e.Location); if (h != hot) { hot = h; Invalidate(); } base.OnMouseMove(e); }
+        protected override void OnMouseLeave(EventArgs e) { hot = -1; base.OnMouseLeave(e); }
+        protected override void OnMouseClick(MouseEventArgs e) { if (Enabled) Pick(HitTest(e.Location)); base.OnMouseClick(e); }
+        protected override bool IsInputKey(Keys k) { return k == Keys.Left || k == Keys.Right || base.IsInputKey(k); }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Left) Pick(sel - 1);
+            else if (e.KeyCode == Keys.Right) Pick(sel + 1);
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
+            float s = Height / 44f;
+            var r = new RectangleF(1, 1, Width - 3, Height - 3);
+            using (var p = Theme.Round(r, 12 * s)) using (var b = new SolidBrush(Theme.Tile)) g.FillPath(b, p);
+            for (int i = 0; i < Options.Length; i++)
+            {
+                var sr = RectangleF.Inflate(Seg(i), -4 * s, -4 * s);
+                bool on = i == sel;
+                if (on || i == hot)
+                    using (var p = Theme.Round(sr, 9 * s)) using (var b = new SolidBrush(on ? Theme.Accent : Theme.TileHover)) g.FillPath(b, p);
+                if (on && ShowFocus)
+                    using (var p = new Pen(Theme.AccentInk, 1.2f) { DashStyle = DashStyle.Dot })
+                    using (var inner = Theme.Round(RectangleF.Inflate(sr, -3 * s, -3 * s), 7 * s)) g.DrawPath(p, inner);
+                using (var f = new Font(Font, on ? FontStyle.Bold : FontStyle.Regular))
+                    Theme.Text(g, Options[i], f, Rectangle.Round(sr), on ? Theme.AccentInk : Theme.Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            }
+        }
+    }
+
     class Banner : DarkControl
     {
         public string Message = "", Action = "How to fix";
@@ -262,14 +385,15 @@ namespace AegisDns
         }
     }
 
-    static class DarkTitleBar
+    // Makes the Windows title bar match the theme (dark or light, with our background colour)
+    static class TitleBar
     {
         [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
         public static void Apply(IntPtr handle)
         {
             try
             {
-                int on = 1;
+                int on = Theme.IsDark ? 1 : 0;
                 if (DwmSetWindowAttribute(handle, 20, ref on, 4) != 0) DwmSetWindowAttribute(handle, 19, ref on, 4);
                 int caption = Theme.Bg.R | (Theme.Bg.G << 8) | (Theme.Bg.B << 16);
                 DwmSetWindowAttribute(handle, 35, ref caption, 4);
@@ -278,7 +402,7 @@ namespace AegisDns
         }
     }
 
-    // A simple dark message window
+    // A simple message window
     class InfoForm : Form
     {
         public InfoForm(string title, string message)
@@ -295,7 +419,7 @@ namespace AegisDns
             ClientSize = new Size(Theme.S(w), need.Height + Theme.S(68 + 84));
             var head = new Label { Text = title, Font = Theme.F(13f, FontStyle.Bold, "Segoe UI Semibold"), ForeColor = Theme.Ink, BackColor = Theme.Bg, AutoSize = false };
             Theme.Place(head, 28, 22, w - 56, 32);
-            var body = new Label { Text = message, ForeColor = Theme.TitleInk, BackColor = Theme.Bg, AutoSize = false };
+            var body = new Label { Text = message, Tag = "title", ForeColor = Theme.TitleInk, BackColor = Theme.Bg, AutoSize = false };
             body.SetBounds(Theme.S(28), Theme.S(66), Theme.S(w - 56), need.Height + Theme.S(4));
             var ok = new PillButton { Text = "OK", Font = Theme.F(10f, FontStyle.Bold) };
             ok.SetBounds(Theme.S(w - 28 - 120), ClientSize.Height - Theme.S(28 + 42), Theme.S(120), Theme.S(42));
@@ -305,6 +429,6 @@ namespace AegisDns
             KeyPreview = true;
             KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) Close(); };
         }
-        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); DarkTitleBar.Apply(Handle); }
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); TitleBar.Apply(Handle); }
     }
 }

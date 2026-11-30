@@ -36,7 +36,8 @@ namespace AegisDns
         Verify verify = Verify.Unknown;
         List<Net.Warning> warnings = new List<Net.Warning>();
         string title = "Checking…", sub = "", progress = "";
-        Color subColor = Theme.Muted, progressColor = Theme.Muted;
+        Color subColor = Theme.Muted;
+        bool progressBad;
         string tNetwork = "–", tDns = "–", tEnc = "–";
         Color tEncColor = Theme.Ink;
         float spin, glow, glowTarget;
@@ -102,6 +103,24 @@ namespace AegisDns
             netDebounce = new System.Threading.Timer(_ => Ui(OnNetworkSettled), null, Timeout.Infinite, Timeout.Infinite);
             NetworkChange.NetworkAddressChanged += (s, e) => netDebounce.Change(5000, Timeout.Infinite);
             NetworkChange.NetworkAvailabilityChanged += (s, e) => netDebounce.Change(5000, Timeout.Infinite);
+
+            // Follow Windows when it switches between light and dark
+            Theme.Changed += OnThemeChanged;
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        }
+
+        void OnUserPreferenceChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+        {
+            if (e.Category == Microsoft.Win32.UserPreferenceCategory.General) Ui(() => Theme.Refresh());
+        }
+
+        void OnThemeChanged() { if (!IsDisposed) UpdateView(); }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+            Theme.Changed -= OnThemeChanged;
+            base.OnFormClosed(e);
         }
 
         // ---------- window plumbing ----------
@@ -115,7 +134,7 @@ namespace AegisDns
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            DarkTitleBar.Apply(Handle);
+            TitleBar.Apply(Handle);
             BeginInvoke(new Action(Startup));
         }
 
@@ -344,8 +363,8 @@ namespace AegisDns
                     path.AddEllipse(c.X - gr, c.Y - gr, gr * 2, gr * 2);
                     using (var pb = new PathGradientBrush(path)
                     {
-                        CenterColor = Color.FromArgb((int)(110 * glow), Theme.Accent),
-                        SurroundColors = new[] { Color.FromArgb(0, Theme.Accent) },
+                        CenterColor = Color.FromArgb((int)((Theme.IsDark ? 110 : 90) * glow), Theme.Glow),
+                        SurroundColors = new[] { Color.FromArgb(0, Theme.Glow) },
                         FocusScales = new PointF(0.45f, 0.45f)
                     })
                         g.FillPath(pb, path);
@@ -385,7 +404,7 @@ namespace AegisDns
 
             Theme.Text(g, title, Theme.F(20f, FontStyle.Bold, "Segoe UI Semibold"), new Rectangle(S(24), S(332), W - S(48), S(40)), Theme.Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             Theme.Text(g, sub, Theme.F(10.5f), new Rectangle(S(24), S(374), W - S(48), S(26)), subColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-            Theme.Text(g, progress, Theme.F(9f), new Rectangle(S(24), S(484), W - S(48), S(24)), progressColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            Theme.Text(g, progress, Theme.F(9f), new Rectangle(S(24), S(484), W - S(48), S(24)), progressBad ? Theme.Bad : Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
 
             float tx = 32 * s, ty = 520 * s, tw = (456 * s - 20 * s) / 3f, th = 76 * s;
             DrawTile(g, new RectangleF(tx, ty, tw, th), "NETWORK", tNetwork, Theme.Ink);
@@ -428,7 +447,7 @@ namespace AegisDns
 
         void Step(string text, bool silent)
         {
-            if (!silent) Ui(() => { progress = text; progressColor = Theme.Muted; Invalidate(); });
+            if (!silent) Ui(() => { progress = text; progressBad = false; Invalidate(); });
         }
 
         void Work(bool undo, bool silent)
@@ -538,7 +557,7 @@ namespace AegisDns
                 busy = false;
                 verify = v;
                 progress = result;
-                progressColor = ok ? Theme.Muted : Theme.Bad;
+                progressBad = !ok;
                 warnings = warnings.Where(x => x.Title == "A VPN is connected").Concat(warn).ToList();
                 RefreshStatus(false);
                 if (silent && tray != null && !undo)
@@ -591,7 +610,7 @@ namespace AegisDns
             Text = "Aegis DNS settings";
             Font = Theme.F(10f);
             AutoScaleMode = AutoScaleMode.None;
-            ClientSize = new Size(Theme.S(460), Theme.S(540));
+            ClientSize = new Size(Theme.S(460), Theme.S(632));
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
@@ -617,7 +636,7 @@ namespace AegisDns
                 keep);
             keep.CheckedChanged += (s, e) => Settings.KeepProtected = keep.Checked;
 
-            Add(new Label { Text = "QUAD9 SERVICE", Font = Theme.F(7.5f, FontStyle.Bold), ForeColor = Theme.Muted }, 24, 274, 300, 18);
+            Add(new Label { Text = "QUAD9 SERVICE", Font = Theme.F(7.5f, FontStyle.Bold), Tag = "muted" }, 24, 274, 300, 18);
             var std = new OptionCard { Title = "Standard (recommended)", Description = "Blocks harmful sites. Most private.", Selected = Settings.Svc.Key == "standard" };
             var ecs = new OptionCard { Title = "Better streaming", Description = "Also blocks harmful sites. Can speed up video.", Selected = Settings.Svc.Key == "ecs" };
             Theme.Place(std, 24, 300, 412, 68); Theme.Place(ecs, 24, 378, 412, 68);
@@ -625,8 +644,17 @@ namespace AegisDns
             ecs.Picked += (s, e) => { std.Selected = false; Settings.Svc = Service.Ecs; };
             Controls.Add(std); Controls.Add(ecs);
 
+            // Appearance
+            Add(new Label { Text = "THEME", Font = Theme.F(7.5f, FontStyle.Bold), Tag = "muted" }, 24, 470, 300, 18);
+            var modes = new[] { "system", "light", "dark" };
+            var theme = new ChoiceStrip { Options = new[] { "Match Windows", "Light", "Dark" }, Font = Theme.F(9.5f), AccessibleName = "Theme" };
+            theme.Selected = Array.IndexOf(modes, Theme.Mode);
+            Theme.Place(theme, 24, 496, 412, 44);
+            theme.Picked += (s, e) => { Theme.Mode = modes[theme.Selected]; Theme.Refresh(); };
+            Controls.Add(theme);
+
             var done = new PillButton { Text = "Done", Font = Theme.F(10.5f, FontStyle.Bold) };
-            Theme.Place(done, 24, 470, 412, 48);
+            Theme.Place(done, 24, 562, 412, 48);
             done.Click += (s, e) => Close();
             Controls.Add(done);
         }
@@ -634,7 +662,7 @@ namespace AegisDns
         void Row(int y, string title, string desc, ToggleSwitch sw)
         {
             Add(new Label { Text = title, Font = Theme.F(10.5f, FontStyle.Bold) }, 24, y, 320, 24);
-            var d = new Label { Text = desc, Font = Theme.F(9f), ForeColor = Theme.Muted };
+            var d = new Label { Text = desc, Font = Theme.F(9f), Tag = "muted" };
             Add(d, 24, y + 26, 330, 58);
             Theme.Place(sw, 388, y + 2, 48, 26);
             Controls.Add(sw);
@@ -644,12 +672,12 @@ namespace AegisDns
         {
             l.AutoSize = false;
             l.BackColor = Theme.Bg;
-            if (l.ForeColor == SystemColors.ControlText) l.ForeColor = Theme.Ink;
+            l.ForeColor = (l.Tag as string) == "muted" ? Theme.Muted : Theme.Ink;
             Theme.Place(l, x, y, w, h);
             Controls.Add(l);
         }
 
-        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); DarkTitleBar.Apply(Handle); }
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); TitleBar.Apply(Handle); }
     }
 
     static class Program
@@ -687,6 +715,7 @@ namespace AegisDns
                     return;
                 }
                 Settings.Load();
+                Theme.Apply(Theme.WantDark());
                 Theme.InitScale(736);
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);

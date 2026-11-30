@@ -60,6 +60,13 @@ From it we made, in order:
   is sized with `Theme.Place` / `Theme.S` and every font with `Theme.F`. Forms use
   `AutoScaleMode.None`; never use `AutoScaleMode.Dpi`. To test another scale, set
   `AEGIS_SCALE=1.5` before starting the app.
+- Theme (unreleased): Settings → Theme offers Match Windows (default), Light or Dark, saved as
+  `theme=system|light|dark` in the settings file. Match Windows reads
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`
+  (missing means dark) and follows changes live via `SystemEvents.UserPreferenceChanged`.
+  `Theme.Apply(dark)` swaps every colour; `Theme.Refresh()` repaints all open windows.
+  Labels say which colour they use with `Tag` ("muted", "title"). The icon keeps its own
+  colours in both themes. Light uses a deeper violet (#6D4BD8) with white button text.
 
 ## The PDF guide
 
@@ -69,7 +76,8 @@ From it we made, in order:
   it to the PDF with headless Chrome (fonts: Inter, DejaVu Sans Mono).
 - `guide/img/s1–s4.png` are the Windows 10 Control Panel screenshots. `guide/img/app-*.png` are
   the app's real screens captured under Mono at `AEGIS_SCALE=2`, with the network tile set to
-  "Wi-Fi". Recapture them if the main or settings window changes.
+  "Wi-Fi". Recapture them if the main or settings window changes. The settings screenshot
+  doesn't show the new Theme row yet: recapture it when the light theme is released.
 - Inside pages use a deeper violet (#6D4BD8) for text, because #A78BFA is too pale on white paper.
 
 ## Code map
@@ -114,4 +122,3 @@ From it we made, in order:
 
 - Show how many lookups Quad9 blocked (would need local logging).
 - Code signing.
-- Optional light theme.

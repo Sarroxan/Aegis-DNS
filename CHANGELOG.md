@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Light theme. Settings → Theme: Match Windows (the default), Light or Dark. With Match Windows, the app switches when Windows does
+
 ## 3.0.1
 - Fixed everything looking squished on screens with Windows scaling (125%, 150% and up): the app now scales itself, and shrinks to fit smaller screens
 - A little more space between the parts of the main window
