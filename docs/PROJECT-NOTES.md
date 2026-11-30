@@ -86,6 +86,8 @@ From it we made, in order:
 
 - Windows: run `build.cmd` → `dist\Aegis DNS.exe`.
 - GitHub: every push to `main` builds on Windows (GitHub Actions).
+- Visual Studio: open `src/AegisDns/AegisDns.csproj` (SDK-style, .NET Framework 4.8, C# 5).
+  GitHub Actions builds it with `dotnet build` on every push, so it's checked too.
 - Releasing: bump `AssemblyVersion` in `src/AegisDns/MainForm.cs`, add a `CHANGELOG.md`
   entry and push to `main`. When the build sees a version that hasn't been released yet,
   it publishes the release (tag `vX.Y.Z`) with `Aegis-DNS.zip` by itself. No tag push
@@ -99,7 +101,6 @@ From it we made, in order:
   scaling fix. A full feature-by-feature check hasn't been written down yet. Worth
   confirming: turn on, check the Encrypted tile, restart if asked, turn on "Keep me
   protected" and restart, turn off and check the internet still works.
-- The Visual Studio project file (`AegisDns.csproj`) hasn't been build-tested.
 - No code-signing certificate, so Windows SmartScreen warns on first run.
 
 ## Where things are
