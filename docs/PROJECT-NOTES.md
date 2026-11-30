@@ -67,6 +67,25 @@ From it we made, in order:
   `Theme.Apply(dark)` swaps every colour; `Theme.Refresh()` repaints all open windows.
   Labels say which colour they use with `Tag` ("muted", "title"). The icon keeps its own
   colours in both themes. Light uses a deeper violet (#6D4BD8) with white button text.
+- Privacy tab (unreleased), all off by default, applied by `Privacy.Apply()` in Net.cs each
+  time protection is turned on or re-applied, and undone by `Privacy.UndoAll()` when it's turned off:
+  - Require encryption: the Quad9 DoH entries already use `-AllowFallbackToUdp $false`; this
+    stops the app itself turning encryption off when a network blocks it, and sets browsers to
+    strict mode.
+  - Stop DNS leaks: `HKLM\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient`
+    `EnableMulticast=0` (LLMNR) and `DisableSmartNameResolution=1`; per adapter
+    `NetBT\Parameters\Interfaces\Tcpip_{GUID}\NetbiosOptions=2`, applied live with
+    `Win32_NetworkAdapterConfiguration.SetTcpipNetbios`.
+  - Set browsers to Quad9: `DnsOverHttpsMode` (automatic, or secure when strict) and
+    `DnsOverHttpsTemplates` under `SOFTWARE\Policies\Google\Chrome`, `Microsoft\Edge` and
+    `BraveSoftware\Brave`; Firefox `SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS`
+    `Enabled`, `ProviderURL`, `Fallback`. Browser warnings are skipped while this is on.
+  - Random Wi-Fi address: `netsh wlan set/show randomization`. Only changed when the current
+    state can be read (English output), so it can always be put back.
+  - Every registry value is saved first in the settings file as `priv.reg|<path>|<name>` =
+    `none`, `dword:N` or `sz:text`, and keys the app creates are noted as `priv.newkey|<path>`
+    so they're removed again if left empty. A Mono test of apply/change/undo passed.
+  - IPv6 privacy addresses: warning only, from `netsh interface ipv6 show privacy`.
 
 ## The PDF guide
 
@@ -76,7 +95,9 @@ From it we made, in order:
   it to the PDF with headless Chrome (fonts: Inter, DejaVu Sans Mono).
 - `guide/img/s1–s4.png` are the Windows 10 Control Panel screenshots. `guide/img/app-*.png` are
   the app's real screens captured under Mono at `AEGIS_SCALE=2`, with the network tile set to
-  "Wi-Fi". Recapture them if the main or settings window changes (current as of 3.1.0).
+  "Wi-Fi". Recapture them if the main or settings window changes. The settings screenshot
+  shows 3.1.0; Settings now has General and Privacy tabs, so recapture it at the next release
+  and add the Privacy options to page 4.
 - Inside pages use a deeper violet (#6D4BD8) for text, because #A78BFA is too pale on white paper.
 
 ## Code map
@@ -109,6 +130,8 @@ From it we made, in order:
   Windows' light/dark setting and switching live haven't been tried on Windows yet. A full feature-by-feature check hasn't been written down yet. Worth
   confirming: turn on, check the Encrypted tile, restart if asked, turn on "Keep me
   protected" and restart, turn off and check the internet still works.
+- The Privacy tab hasn't been tried on Windows. Check each option turns on and is undone
+  when protection is turned off (registry values, browsers showing the Quad9 setting, Wi-Fi).
 - No code-signing certificate, so Windows SmartScreen warns on first run.
 
 ## Where things are

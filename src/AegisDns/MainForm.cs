@@ -256,7 +256,7 @@ namespace AegisDns
                 new Thread(() =>
                 {
                     var v = Net.Check();
-                    var w = Net.BrowserWarnings();
+                    var w = Net.Warnings();
                     Ui(() =>
                     {
                         checking = false;
@@ -473,6 +473,8 @@ namespace AegisDns
                         Net.DisableEncryption(a);
                         restored.Add(Net.Restore(a));
                     }
+                    Step("Undoing privacy settings…", silent);
+                    try { Privacy.UndoAll(); } catch { }
                     Settings.WantProtected = false;
                     Settings.Save();
                     Step("Clearing the DNS cache…", silent);
@@ -524,7 +526,14 @@ namespace AegisDns
                     v = Net.Check();
                     if (encrypt && v != Verify.Encrypted && encNote.Length == 0)
                     {
-                        if (!Net.SystemLookupWorks())
+                        bool lookupsWork = Net.SystemLookupWorks();
+                        if (!lookupsWork && Settings.RequireEncryption)
+                        {
+                            // "Require encryption": leave it on rather than fall back to unencrypted lookups
+                            ok = false;
+                            encNote = " This network blocks encrypted DNS, so websites won’t load here. To browse on this network, turn off “Require encryption” in Settings → Privacy.";
+                        }
+                        else if (!lookupsWork)
                         {
                             foreach (var a in done) { Net.DisableEncryption(a); Net.SetQuad9(a, svc); }
                             Net.FlushCache();
@@ -535,11 +544,16 @@ namespace AegisDns
                         else if (v == Verify.Plain) encNote = " Encryption will start after you restart your PC.";
                     }
 
+                    Step("Applying privacy settings…", silent);
+                    try { encNote += Privacy.Apply(done, svc); }
+                    catch (Exception ex) { encNote += " Some privacy settings couldn’t be changed (" + FirstLine(ex.Message) + ")."; }
+
                     Settings.WantProtected = true;
                     Settings.Save();
 
-                    if (v == Verify.NotQuad9) { ok = false; result = "Quad9 is set, but lookups aren’t reaching it. A VPN or security app may be overriding it."; }
-                    else if (v == Verify.Encrypted) result = "Done. Encrypted and protected. Old settings saved.";
+                    if (!ok) result = "Quad9 is set." + encNote;
+                    else if (v == Verify.NotQuad9) { ok = false; result = "Quad9 is set, but lookups aren’t reaching it. A VPN or security app may be overriding it."; }
+                    else if (v == Verify.Encrypted) result = "Done. Encrypted and protected. Old settings saved." + encNote;
                     else if (v == Verify.Plain) result = "Done. Your old settings were saved." + encNote;
                     else result = "Done, but Quad9 couldn’t be checked right now." + encNote;
                     if (failed.Count > 0) { ok = false; result = "Some connections failed: " + string.Join("; ", failed); }
@@ -551,7 +565,7 @@ namespace AegisDns
                 result = "Couldn’t change DNS: " + FirstLine(ex.Message);
             }
 
-            var warn = Net.BrowserWarnings();
+            var warn = Net.Warnings();
             Ui(() =>
             {
                 busy = false;
@@ -576,10 +590,15 @@ namespace AegisDns
 
         // ---------- settings ----------
 
+        static string PrivacyState()
+        {
+            return string.Join(",", Settings.RequireEncryption, Settings.StopLeaks, Settings.BrowserDoh, Settings.RandomWifi);
+        }
+
         void OpenSettings()
         {
             if (busy) return;
-            var before = new { enc = Settings.Encrypt, svc = Settings.Svc.Key, keep = Settings.KeepProtected };
+            var before = new { enc = Settings.Encrypt, svc = Settings.Svc.Key, keep = Settings.KeepProtected, privacy = PrivacyState() };
             using (var f = new SettingsForm(win11)) f.ShowDialog(this);
 
             if (Settings.KeepProtected != before.keep)
@@ -598,19 +617,22 @@ namespace AegisDns
             }
             Settings.Save();
 
-            bool changed = Settings.Encrypt != before.enc || Settings.Svc.Key != before.svc;
+            bool changed = Settings.Encrypt != before.enc || Settings.Svc.Key != before.svc || PrivacyState() != before.privacy;
             if (changed && configured) StartWork(false, false);
         }
     }
 
     class SettingsForm : Form
     {
+        readonly List<Control> general = new List<Control>(), privacy = new List<Control>();
+        List<Control> group;
+
         public SettingsForm(bool win11)
         {
             Text = "Aegis DNS settings";
             Font = Theme.F(10f);
             AutoScaleMode = AutoScaleMode.None;
-            ClientSize = new Size(Theme.S(460), Theme.S(632));
+            ClientSize = new Size(Theme.S(460), Theme.S(690));
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
@@ -618,45 +640,98 @@ namespace AegisDns
             KeyPreview = true;
             KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) Close(); };
 
+            group = null;
             Add(new Label { Text = "Settings", Font = Theme.F(15f, FontStyle.Bold, "Segoe UI Semibold") }, 24, 18, 300, 34);
+            var tabs = new ChoiceStrip { Options = new[] { "General", "Privacy" }, Font = Theme.F(9.5f), AccessibleName = "Settings section" };
+            tabs.Selected = 0;
+            Theme.Place(tabs, 24, 64, 412, 44);
+            tabs.Picked += (s, e) => ShowGroup(tabs.Selected == 0 ? general : privacy);
+            Controls.Add(tabs);
 
-            // Encryption
+            // ---------- General ----------
+            group = general;
+
             var enc = new ToggleSwitch { Checked = Settings.Encrypt && win11, Enabled = win11 };
             enc.AccessibleName = "Encrypt my DNS";
-            Row(70, "Encrypt my DNS",
+            Row(124, "Encrypt my DNS",
                 win11 ? "Stops your internet provider seeing which websites you look up." : "Needs Windows 11. Your lookups are still protected, just not encrypted.",
                 enc);
             enc.CheckedChanged += (s, e) => Settings.Encrypt = enc.Checked;
 
-            // Keep protected
             var keep = new ToggleSwitch { Checked = Settings.KeepProtected };
             keep.AccessibleName = "Keep me protected";
-            Row(158, "Keep me protected",
+            Row(212, "Keep me protected",
                 "Starts with Windows and sits in the tray. If a new network or VPN switches DNS away from Quad9, it switches it back. Keep the app in the same folder.",
                 keep);
             keep.CheckedChanged += (s, e) => Settings.KeepProtected = keep.Checked;
 
-            Add(new Label { Text = "QUAD9 SERVICE", Font = Theme.F(7.5f, FontStyle.Bold), Tag = "muted" }, 24, 274, 300, 18);
+            Add(new Label { Text = "QUAD9 SERVICE", Font = Theme.F(7.5f, FontStyle.Bold), Tag = "muted" }, 24, 328, 300, 18);
             var std = new OptionCard { Title = "Standard (recommended)", Description = "Blocks harmful sites. Most private.", Selected = Settings.Svc.Key == "standard" };
             var ecs = new OptionCard { Title = "Better streaming", Description = "Also blocks harmful sites. Can speed up video.", Selected = Settings.Svc.Key == "ecs" };
-            Theme.Place(std, 24, 300, 412, 68); Theme.Place(ecs, 24, 378, 412, 68);
+            Theme.Place(std, 24, 354, 412, 68); Theme.Place(ecs, 24, 432, 412, 68);
             std.Picked += (s, e) => { ecs.Selected = false; Settings.Svc = Service.Standard; };
             ecs.Picked += (s, e) => { std.Selected = false; Settings.Svc = Service.Ecs; };
-            Controls.Add(std); Controls.Add(ecs);
+            Put(std); Put(ecs);
 
-            // Appearance
-            Add(new Label { Text = "THEME", Font = Theme.F(7.5f, FontStyle.Bold), Tag = "muted" }, 24, 470, 300, 18);
+            Add(new Label { Text = "THEME", Font = Theme.F(7.5f, FontStyle.Bold), Tag = "muted" }, 24, 524, 300, 18);
             var modes = new[] { "system", "light", "dark" };
             var theme = new ChoiceStrip { Options = new[] { "Match Windows", "Light", "Dark" }, Font = Theme.F(9.5f), AccessibleName = "Theme" };
             theme.Selected = Array.IndexOf(modes, Theme.Mode);
-            Theme.Place(theme, 24, 496, 412, 44);
+            Theme.Place(theme, 24, 550, 412, 44);
             theme.Picked += (s, e) => { Theme.Mode = modes[theme.Selected]; Theme.Refresh(); };
-            Controls.Add(theme);
+            Put(theme);
 
+            // ---------- Privacy ----------
+            group = privacy;
+
+            var strict = new ToggleSwitch { Checked = Settings.RequireEncryption, AccessibleName = "Require encryption" };
+            Row(124, "Require encryption",
+                "Never fall back to unencrypted lookups, in Windows or in browsers. On networks that block encrypted DNS, websites won’t load until you turn this off.",
+                strict);
+            strict.CheckedChanged += (s, e) => Settings.RequireEncryption = strict.Checked;
+
+            var leaks = new ToggleSwitch { Checked = Settings.StopLeaks, AccessibleName = "Stop DNS leaks" };
+            Row(212, "Stop DNS leaks",
+                "Stops Windows sending lookups to other networks’ DNS, and stops your PC announcing its name on local networks. Fully applies after a restart.",
+                leaks);
+            leaks.CheckedChanged += (s, e) => Settings.StopLeaks = leaks.Checked;
+
+            var browsers = new ToggleSwitch { Checked = Settings.BrowserDoh, AccessibleName = "Set browsers to Quad9" };
+            Row(300, "Set browsers to Quad9",
+                "Makes Chrome, Edge, Brave and Firefox use Quad9’s encrypted DNS. They’ll say they’re “managed by your organisation”, which is expected.",
+                browsers);
+            browsers.CheckedChanged += (s, e) => Settings.BrowserDoh = browsers.Checked;
+
+            var wifi = new ToggleSwitch { Checked = Settings.RandomWifi, AccessibleName = "Random Wi-Fi address" };
+            Row(388, "Random Wi-Fi address",
+                "Uses a different hardware address on each Wi-Fi network, so networks can’t recognise your PC. Starts the next time you connect.",
+                wifi);
+            wifi.CheckedChanged += (s, e) => Settings.RandomWifi = wifi.Checked;
+
+            Add(new Label { Text = "These only apply while protection is on. Turning protection off puts everything back as it was.", Font = Theme.F(9f), Tag = "muted" }, 24, 486, 412, 44);
+
+            // ---------- bottom ----------
+            group = null;
             var done = new PillButton { Text = "Done", Font = Theme.F(10.5f, FontStyle.Bold) };
-            Theme.Place(done, 24, 562, 412, 48);
+            Theme.Place(done, 24, 620, 412, 48);
             done.Click += (s, e) => Close();
             Controls.Add(done);
+
+            ShowGroup(general);
+        }
+
+        void ShowGroup(List<Control> show)
+        {
+            SuspendLayout();
+            foreach (var c in general) c.Visible = show == general;
+            foreach (var c in privacy) c.Visible = show == privacy;
+            ResumeLayout();
+        }
+
+        void Put(Control c)
+        {
+            Controls.Add(c);
+            if (group != null) group.Add(c);
         }
 
         void Row(int y, string title, string desc, ToggleSwitch sw)
@@ -665,7 +740,7 @@ namespace AegisDns
             var d = new Label { Text = desc, Font = Theme.F(9f), Tag = "muted" };
             Add(d, 24, y + 26, 330, 58);
             Theme.Place(sw, 388, y + 2, 48, 26);
-            Controls.Add(sw);
+            Put(sw);
         }
 
         void Add(Label l, int x, int y, int w, int h)
@@ -674,7 +749,7 @@ namespace AegisDns
             l.BackColor = Theme.Bg;
             l.ForeColor = (l.Tag as string) == "muted" ? Theme.Muted : Theme.Ink;
             Theme.Place(l, x, y, w, h);
-            Controls.Add(l);
+            Put(l);
         }
 
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); TitleBar.Apply(Handle); }

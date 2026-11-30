@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -78,12 +79,18 @@ namespace AegisDns
         public static string Get(string k, string def = "") { string s; return v.TryGetValue(k, out s) ? s : def; }
         public static void Set(string k, string val) { v[k] = val; }
         public static void Remove(string k) { v.Remove(k); }
+        public static List<string> KeysStarting(string prefix) { return v.Keys.Where(x => x.StartsWith(prefix, StringComparison.Ordinal)).ToList(); }
         public static bool Bool(string k, bool def) { var s = Get(k, def ? "1" : "0"); return s == "1"; }
         public static void SetBool(string k, bool val) { Set(k, val ? "1" : "0"); }
 
         public static bool WantProtected { get { return Bool("want_protected", false); } set { SetBool("want_protected", value); } }
         public static bool Encrypt { get { return Bool("encrypt", true); } set { SetBool("encrypt", value); } }
         public static bool KeepProtected { get { return Bool("keep_protected", false); } set { SetBool("keep_protected", value); } }
+        // Privacy extras (Settings → Privacy). All off unless the user turns them on.
+        public static bool RequireEncryption { get { return Bool("require_encryption", false); } set { SetBool("require_encryption", value); } }
+        public static bool StopLeaks { get { return Bool("stop_leaks", false); } set { SetBool("stop_leaks", value); } }
+        public static bool BrowserDoh { get { return Bool("browser_doh", false); } set { SetBool("browser_doh", value); } }
+        public static bool RandomWifi { get { return Bool("random_wifi", false); } set { SetBool("random_wifi", value); } }
         public static Service Svc { get { return Service.Get(Get("service", "standard")); } set { Set("service", value.Key); } }
     }
 
@@ -308,9 +315,38 @@ namespace AegisDns
 
         public class Warning { public string Title, Fix; }
 
+        // Everything worth flagging once Quad9 is on
+        public static List<Warning> Warnings()
+        {
+            var list = BrowserWarnings();
+            var w = Ipv6PrivacyWarning();
+            if (w != null) list.Add(w);
+            return list;
+        }
+
+        // IPv6 "temporary addresses" change your address regularly. Windows turns them on by default.
+        static Warning Ipv6PrivacyWarning()
+        {
+            try
+            {
+                if (!FindConnected().Any(a => a.UsesIPv6 && !a.IsVpn)) return null;
+                string o = Run(Sys("netsh.exe"), "interface ipv6 show privacy", false);
+                if (!Regex.IsMatch(o, @"Use Temporary Addresses\s*:\s*disabled", RegexOptions.IgnoreCase)) return null;
+                return new Warning
+                {
+                    Title = "IPv6 privacy addresses are off",
+                    Fix = "Your PC uses the same IPv6 address everywhere, which makes it easier to track. Windows normally changes it regularly, but something has turned this off.\n\n" +
+                          "To turn it back on, open Command Prompt as administrator and run:\nnetsh interface ipv6 set privacy state=enabled\n\nThen restart your PC."
+                };
+            }
+            catch { return null; }
+        }
+
         public static List<Warning> BrowserWarnings()
         {
             var list = new List<Warning>();
+            // When Aegis DNS sets the browsers itself, their own settings no longer apply
+            if (Settings.BrowserDoh && Settings.WantProtected) return list;
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             var chromium = new[]
@@ -396,5 +432,237 @@ namespace AegisDns
         }
 
         static string Esc(string s) { return System.Security.SecurityElement.Escape(s); }
+    }
+
+    // Privacy extras. Each value is saved before it's changed and put back exactly
+    // when protection is turned off (or the option is turned off).
+    static class Privacy
+    {
+        static RegistryKey Hklm { get { return RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, Environment.Is64BitOperatingSystem ? RegistryView.Registry64 : RegistryView.Default); } }
+
+        const string DnsPolicy = @"SOFTWARE\Policies\Microsoft\Windows NT\DNSClient";
+        const string NetBt = @"SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces\Tcpip_";
+        const string FirefoxPolicy = @"SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS";
+        static readonly string[] ChromiumPolicies =
+        {
+            @"SOFTWARE\Policies\Google\Chrome",
+            @"SOFTWARE\Policies\Microsoft\Edge",
+            @"SOFTWARE\Policies\BraveSoftware\Brave",
+        };
+        const string Reg = "priv.reg|", NewKey = "priv.newkey|", Wifi = "priv.wifi|";
+
+        // Applies the options that are on and undoes the ones that are off. Returns a note for the user, or "".
+        public static string Apply(List<Adapter> adapters, Service s)
+        {
+            bool strict = Settings.RequireEncryption;
+            string note = "";
+
+            if (Settings.StopLeaks)
+            {
+                Put(DnsPolicy, "EnableMulticast", 0, RegistryValueKind.DWord);               // LLMNR off
+                Put(DnsPolicy, "DisableSmartNameResolution", 1, RegistryValueKind.DWord);    // no lookups to every network at once
+                foreach (var a in adapters)
+                {
+                    Put(NetBt + a.Id, "NetbiosOptions", 2, RegistryValueKind.DWord);          // NetBIOS off
+                    NetbiosNow(a.Id, 2);
+                }
+            }
+            else UndoLeaks();
+
+            if (Settings.BrowserDoh)
+            {
+                foreach (var p in ChromiumPolicies)
+                {
+                    Put(p, "DnsOverHttpsMode", strict ? "secure" : "automatic", RegistryValueKind.String);
+                    Put(p, "DnsOverHttpsTemplates", s.Doh, RegistryValueKind.String);
+                }
+                Put(FirefoxPolicy, "Enabled", 1, RegistryValueKind.DWord);
+                Put(FirefoxPolicy, "ProviderURL", s.Doh, RegistryValueKind.String);
+                Put(FirefoxPolicy, "Fallback", strict ? 0 : 1, RegistryValueKind.DWord);
+            }
+            else UndoBrowsers();
+
+            if (Settings.RandomWifi) { if (!WifiOn()) note = " Random Wi-Fi addresses aren’t supported on this PC."; }
+            else UndoWifi();
+
+            Settings.Save();
+            return note;
+        }
+
+        public static void UndoAll()
+        {
+            UndoLeaks();
+            UndoBrowsers();
+            UndoWifi();
+            Settings.Save();
+        }
+
+        static void UndoLeaks()
+        {
+            Undo(DnsPolicy, "EnableMulticast");
+            Undo(DnsPolicy, "DisableSmartNameResolution");
+            foreach (var k in Settings.KeysStarting(Reg + NetBt))
+            {
+                string path = k.Substring(Reg.Length).Split('|')[0];
+                Undo(path, "NetbiosOptions");
+                int now = 0;
+                try { using (var key = Hklm.OpenSubKey(path)) if (key != null) now = Convert.ToInt32(key.GetValue("NetbiosOptions", 0)); } catch { }
+                NetbiosNow(path.Substring(NetBt.Length), now);
+            }
+        }
+
+        static void UndoBrowsers()
+        {
+            foreach (var p in ChromiumPolicies) { Undo(p, "DnsOverHttpsMode"); Undo(p, "DnsOverHttpsTemplates"); }
+            Undo(FirefoxPolicy, "Enabled"); Undo(FirefoxPolicy, "ProviderURL"); Undo(FirefoxPolicy, "Fallback");
+        }
+
+        // Makes the NetBIOS change take effect now, not just after a restart
+        static void NetbiosNow(string id, int option)
+        {
+            Net.PowerShell("Get-CimInstance Win32_NetworkAdapterConfiguration -Filter \"SettingID='" + id.Replace("'", "") + "'\" | " +
+                           "Invoke-CimMethod -MethodName SetTcpipNetbios -Arguments @{TcpipNetbiosOptions=[uint32]" + option + "} | Out-Null");
+        }
+
+        // ---------- registry values, saved before changing ----------
+
+        static string Key(string path, string name) { return Reg + path + "|" + name; }
+
+        static void Remember(string path, string name)
+        {
+            string k = Key(path, name);
+            if (Settings.Get(k, null) != null) return;
+            string saved = "none";
+            using (var key = Hklm.OpenSubKey(path))
+            {
+                if (key == null) MarkNewKeys(path);
+                else
+                {
+                    object v = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                    if (v != null)
+                    {
+                        var kind = key.GetValueKind(name);
+                        if (kind == RegistryValueKind.DWord) saved = "dword:" + ((int)v).ToString(CultureInfo.InvariantCulture);
+                        else if (kind == RegistryValueKind.String) saved = "sz:" + v;
+                        else saved = "keep";  // a type we don't expect: leave it alone
+                    }
+                }
+            }
+            Settings.Set(k, saved);
+        }
+
+        // Notes every key Aegis DNS is about to create, so they can be removed again if left empty
+        static void MarkNewKeys(string path)
+        {
+            for (string p = path; p.LastIndexOf('\\') > 0; p = p.Substring(0, p.LastIndexOf('\\')))
+            {
+                using (var key = Hklm.OpenSubKey(p)) if (key != null) break;
+                if (Settings.Get(NewKey + p, null) == null) Settings.Set(NewKey + p, "1");
+            }
+        }
+
+        static void Put(string path, string name, object value, RegistryValueKind kind)
+        {
+            Remember(path, name);
+            if (Settings.Get(Key(path, name), "") == "keep") return;
+            using (var key = Hklm.CreateSubKey(path)) key.SetValue(name, value, kind);
+        }
+
+        static void Undo(string path, string name)
+        {
+            string k = Key(path, name);
+            string s = Settings.Get(k, null);
+            if (s == null) return;
+            try
+            {
+                using (var key = Hklm.OpenSubKey(path, true))
+                {
+                    if (key != null)
+                    {
+                        if (s == "none") key.DeleteValue(name, false);
+                        else if (s.StartsWith("dword:")) key.SetValue(name, int.Parse(s.Substring(6), CultureInfo.InvariantCulture), RegistryValueKind.DWord);
+                        else if (s.StartsWith("sz:")) key.SetValue(name, s.Substring(3), RegistryValueKind.String);
+                    }
+                }
+            }
+            catch { return; }  // keep the backup so it can be tried again
+            Settings.Remove(k);
+            RemoveIfEmpty(path);
+        }
+
+        static void RemoveIfEmpty(string path)
+        {
+            while (Settings.Get(NewKey + path, null) != null)
+            {
+                if (Settings.KeysStarting(Reg + path + "|").Count > 0) return;
+                try
+                {
+                    using (var key = Hklm.OpenSubKey(path))
+                        if (key != null && (key.ValueCount > 0 || key.SubKeyCount > 0)) { Settings.Remove(NewKey + path); return; }
+                    Hklm.DeleteSubKey(path, false);
+                }
+                catch { return; }
+                Settings.Remove(NewKey + path);
+                int i = path.LastIndexOf('\\');
+                if (i <= 0) return;
+                path = path.Substring(0, i);
+            }
+        }
+
+        // ---------- random Wi-Fi hardware addresses ----------
+
+        static List<string> WifiAdapters()
+        {
+            try { return NetworkInterface.GetAllNetworkInterfaces().Where(n => n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211).Select(n => n.Name).ToList(); }
+            catch { return new List<string>(); }
+        }
+
+        // "on", "off", or null if Windows didn't say (then Aegis DNS leaves it alone)
+        static string WifiState(string name)
+        {
+            string o;
+            try { o = Net.Run(Path.Combine(Environment.SystemDirectory, "netsh.exe"), "wlan show randomization", false); }
+            catch { return null; }
+            foreach (var line in o.Split('\n'))
+            {
+                if (line.IndexOf("\"" + name + "\"", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                if (Regex.IsMatch(line, @"\bdisabled\b", RegexOptions.IgnoreCase)) return "off";
+                if (Regex.IsMatch(line, @"\benabled\b", RegexOptions.IgnoreCase)) return "on";
+            }
+            return null;
+        }
+
+        static void SetWifi(string name, bool on)
+        {
+            try { Net.Run(Path.Combine(Environment.SystemDirectory, "netsh.exe"), "wlan set randomization enabled=" + (on ? "yes" : "no") + " interface=\"" + name + "\"", false); }
+            catch { }
+        }
+
+        // Returns false if there's Wi-Fi but random addresses couldn't be confirmed on any of it
+        static bool WifiOn()
+        {
+            var names = WifiAdapters();
+            if (names.Count == 0) return true;
+            bool any = false;
+            foreach (var name in names)
+            {
+                if (Settings.Get(Wifi + name, null) != null) { any = true; continue; }  // already turned on by Aegis DNS
+                string state = WifiState(name);
+                if (state == "on") { any = true; continue; }
+                if (state != "off") continue;
+                SetWifi(name, true);
+                if (WifiState(name) == "on") { Settings.Set(Wifi + name, "off"); any = true; }
+            }
+            return any;
+        }
+
+        static void UndoWifi()
+        {
+            foreach (var k in Settings.KeysStarting(Wifi))
+            {
+                SetWifi(k.Substring(Wifi.Length), false);
+                Settings.Remove(k);
+            }
+        }
     }
 }

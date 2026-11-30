@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+- New Privacy tab in Settings, all off until you turn them on:
+  - Require encryption: never fall back to unencrypted lookups, in Windows or in browsers
+  - Stop DNS leaks: turns off smart multi-homed name resolution, LLMNR and NetBIOS
+  - Set browsers to Quad9: Chrome, Edge, Brave and Firefox use Quad9's encrypted DNS
+  - Random Wi-Fi address: a different hardware address on each Wi-Fi network
+- Warns if IPv6 privacy addresses have been turned off
+- Everything is undone exactly when protection is turned off
+
 ## 3.1.0
 - Light theme. Settings → Theme: Match Windows (the default), Light or Dark. With Match Windows, the app switches when Windows does
 
