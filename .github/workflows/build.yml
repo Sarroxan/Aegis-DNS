@@ -22,6 +22,11 @@ jobs:
         shell: cmd
         run: build.cmd
 
+      # Checks the Visual Studio project file still builds too
+      - name: Build the Visual Studio project
+        shell: pwsh
+        run: dotnet build src/AegisDns/AegisDns.csproj -c Release -o vsbuild -nologo
+
       - name: Package
         shell: pwsh
         run: |
