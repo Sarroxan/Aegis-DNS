@@ -152,9 +152,9 @@ def pages():
   <li>An administrator account (Windows will ask for permission)</li>
   <li>About five minutes by hand, or one click with the app</li></ul></div>
  <div class="card"><h3>Pick your method</h3><ul class="list">
-  <li><b>Aegis DNS app</b>, easiest, Windows 10 and 11: pages 3–4</li>
-  <li><b>Control Panel</b>, Windows 10 and 11: pages 5–7</li>
-  <li><b>Settings app</b>, Windows 11 only: page 8</li></ul></div>
+  <li><b>Aegis DNS app</b>, easiest, Windows 10 and 11: pages 3–5</li>
+  <li><b>Control Panel</b>, Windows 10 and 11: pages 6–8</li>
+  <li><b>Settings app</b>, Windows 11 only: page 9</li></ul></div>
 </div>
 <div class="note"><b>Do you use IPv6?</b> Only add the IPv6 addresses if your connection really uses IPv6. If it doesn't, IPv6 DNS settings can stop websites loading. If you're not sure, set IPv4 only. The app checks this for you.</div>
 {f}</section>""")
@@ -195,7 +195,7 @@ def pages():
  <div><b>Warns you about bypasses</b>Such as a VPN, or a browser using its own secure DNS.</div>
 </div>
 <div class="setgrid">
- <div><img class="app" src="{img('app-settings')}"><div class="cap">Click the gear at the top right to open Settings.</div></div>
+ <div><img class="app" src="{img('app-settings')}"><div class="cap">Click the gear at the top right to open Settings. These are on the General tab.</div></div>
  <div>
   <div class="opt"><h3>Encrypt my DNS</h3><p>On by default. Stops your internet provider seeing which websites you look up. Needs Windows 11.</p></div>
   <div class="opt"><h3>Keep me protected</h3><p>Starts with Windows and sits in the tray. If a new network or VPN switches DNS away from Quad9, it switches it back. Keep the app in the same folder.</p></div>
@@ -207,7 +207,27 @@ def pages():
 </div>
 {f}</section>""")
 
-    r, f = runner('Control Panel method', 5)
+    r, f = runner('Privacy options', 5)
+    out.append(f"""<section class="page inner">{r}
+<h2>Extra privacy</h2>
+<p class="lede">The Privacy tab has five more options. They're all off until you turn them on, and only apply while protection is on. Turning protection off puts everything back as it was.</p>
+<div class="setgrid">
+ <div><img class="app" src="{img('app-privacy')}"><div class="cap">Settings, Privacy tab.</div></div>
+ <div>
+  <div class="opt"><h3>Require encryption</h3><p>Never use unencrypted lookups, in Windows or in browsers. On networks that block encrypted DNS, such as some hotels, schools and offices, websites won't load until you turn it off.</p></div>
+  <div class="opt"><h3>Stop DNS leaks</h3><p>Stops Windows sending lookups to other networks' DNS, and stops your PC announcing its name on local Wi-Fi. A very old printer or file share that only works by name may need it off.</p></div>
+  <div class="opt"><h3>Set browsers to Quad9</h3><p>Chrome, Edge, Brave and Firefox use Quad9's encrypted DNS. They'll say they're “managed by your organisation”. That's expected.</p></div>
+  <div class="opt"><h3>Random Wi-Fi address</h3><p>A different hardware address on each network, so networks can't recognise your PC. If Windows can't do it, the app uses the Wi-Fi driver, which briefly drops Wi-Fi when the address changes.</p></div>
+  <div class="opt"><h3>Count blocked sites</h3><p>A <b>Blocked</b> tile shows how many dangerous sites Quad9 stopped. Click it to see the last five. While it's on, Windows keeps a log of the sites you look up.</p></div>
+ </div>
+</div>
+<div style="margin-top:auto;margin-bottom:6mm" class="cols">
+ <div class="card"><h3>Warnings</h3><p>The app also tells you if IPv6 privacy addresses are off, a saved Wi-Fi network gives away its name, or your PC's name includes your name. Click the banner to see what to do.</p></div>
+ <div class="card"><h3>In the tray</h3><p>Minimising sends Aegis DNS to the tray, next to the clock. Click the shield icon to open it again.</p></div>
+</div>
+{f}</section>""")
+
+    r, f = runner('Control Panel method', 6)
     out.append(f"""<section class="page inner">{r}
 <h2>By hand: Control Panel</h2>
 <p class="lede">Works on Windows 10 and Windows 11. The screenshots are from Windows 10; Windows 11 looks almost the same.</p>
@@ -224,7 +244,7 @@ def pages():
 </div><div><img class="shot" src="{img('s2')}"><div class="cap">Right-click your connected adapter.</div></div></div>
 {f}</section>""")
 
-    r, f = runner('Control Panel method', 6)
+    r, f = runner('Control Panel method', 7)
     out.append(f"""<section class="page inner">{r}
 <div class="step"><div class="num">3</div><div>
  <div class="kicker">Enter the Quad9 addresses</div>
@@ -240,7 +260,7 @@ def pages():
 </div><div><img class="shot" src="{img('s4')}"><div class="cap">Quad9 entered. Click OK to save.</div></div></div>
 {f}</section>""")
 
-    r, f = runner('Finish & check', 7)
+    r, f = runner('Finish & check', 8)
     out.append(f"""<section class="page inner">{r}
 <div class="step noimg"><div class="num">5</div><div>
  <div class="kicker">Optional · add IPv6</div>
@@ -268,7 +288,7 @@ def pages():
 </div></div>
 {f}</section>""")
 
-    r, f = runner('Windows 11 Settings method', 8)
+    r, f = runner('Windows 11 Settings method', 9)
     out.append(f"""<section class="page inner">{r}
 <h2>By hand: Windows 11 Settings</h2>
 <p class="lede">The Settings app does the same job as the Control Panel method, and can also <b>encrypt</b> your DNS lookups so your internet provider can't read them.</p>
@@ -284,7 +304,7 @@ def pages():
 </ol>
 <div style="margin-top:auto;margin-bottom:6mm">
 <div class="cols">
- <div class="card"><h3>Prefer it done for you?</h3><p>The Aegis DNS app does all of this in one click, including encryption, and checks it worked. See pages 3–4.</p></div>
+ <div class="card"><h3>Prefer it done for you?</h3><p>The Aegis DNS app does all of this in one click, including encryption, and checks it worked. See pages 3–5.</p></div>
  <div class="card"><h3>Why encrypt DNS?</h3><p>Normal DNS lookups travel as plain text, so your internet provider can see which sites you look up. DNS over HTTPS hides them.</p></div>
 </div>
 <p style="font-size:8pt;color:{t['mute']};margin-top:6mm">Aegis DNS is an independent project and isn't made by or affiliated with Quad9.</p>

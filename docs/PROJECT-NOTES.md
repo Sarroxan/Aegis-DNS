@@ -35,7 +35,7 @@ From it we made, in order:
 - **Design canvas (claude.ai):** https://claude.ai/artifact/VFhJ6LGcCpH65fQHZgkVUK
   The same files are in `Aegis-DNS-complete.zip` → `design/canvas/` (`.dc.html` files plus `canvas.json`).
 
-## What the app does (v3.1.0)
+## What the app does (v3.2.0)
 
 - Finds connected adapters (skips VPN adapters), remembers their old DNS, sets Quad9.
 - IPv6 servers only when the adapter has a global IPv6 address and an IPv6 gateway.
@@ -71,7 +71,7 @@ From it we made, in order:
   `Theme.Apply(dark)` swaps every colour; `Theme.Refresh()` repaints all open windows.
   Labels say which colour they use with `Tag` ("muted", "title"). The icon keeps its own
   colours in both themes. Light uses a deeper violet (#6D4BD8) with white button text.
-- Privacy tab (unreleased), all off by default, applied by `Privacy.Apply()` in Net.cs each
+- Privacy tab (3.2.0), all off by default, applied by `Privacy.Apply()` in Net.cs each
   time protection is turned on or re-applied, and undone by `Privacy.UndoAll()` when it's turned off:
   - Require encryption: the Quad9 DoH entries already use `-AllowFallbackToUdp $false`; this
     stops the app itself turning encryption off when a network blocks it, and sets browsers to
@@ -118,15 +118,15 @@ From it we made, in order:
 
 ## The PDF guide
 
-- `docs/Aegis DNS Setup Guide.pdf`, 8 pages, violet Aegis look. Cover, before you start,
-  the Aegis DNS app (pages 3–4), Control Panel by hand (5–7), Windows 11 Settings (8).
+- `docs/Aegis DNS Setup Guide.pdf`, 9 pages, violet Aegis look. Cover, before you start,
+  the Aegis DNS app (pages 3–4), its Privacy tab (5), Control Panel by hand (6–8),
+  Windows 11 Settings (9).
 - Built by `guide/make.py`: `python3 guide/make.py --pdf` writes `guide/guide.html` and prints
   it to the PDF with headless Chrome (fonts: Inter, DejaVu Sans Mono).
 - `guide/img/s1–s4.png` are the Windows 10 Control Panel screenshots. `guide/img/app-*.png` are
   the app's real screens captured under Mono at `AEGIS_SCALE=2`, with the network tile set to
-  "Wi-Fi". Recapture them if the main or settings window changes. The settings screenshot
-  shows 3.1.0; Settings now has General and Privacy tabs, so recapture it at the next release
-  and add the Privacy options to page 4.
+  "Wi-Fi". `app-settings.png` (General tab) and `app-privacy.png` (Privacy tab) are current as
+  of 3.2.0. Recapture them if the main or settings window changes.
 - Inside pages use a deeper violet (#6D4BD8) for text, because #A78BFA is too pale on white paper.
 
 ## Code map

@@ -16,8 +16,8 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Aegis DNS")]
 [assembly: System.Reflection.AssemblyProduct("Aegis DNS")]
 [assembly: System.Reflection.AssemblyDescription("Switch this PC to Quad9 DNS servers")]
-[assembly: System.Reflection.AssemblyVersion("3.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("3.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("3.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("3.2.0.0")]
 
 namespace AegisDns
 {

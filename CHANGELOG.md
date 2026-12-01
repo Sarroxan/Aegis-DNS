@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.2.0
 - New Privacy tab in Settings, all off until you turn them on:
   - Require encryption: never fall back to unencrypted lookups, in Windows or in browsers
   - Stop DNS leaks: turns off smart multi-homed name resolution, LLMNR and NetBIOS
