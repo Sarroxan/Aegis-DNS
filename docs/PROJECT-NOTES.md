@@ -99,6 +99,19 @@ From it we made, in order:
     `none`, `dword:N` or `sz:text`, and keys the app creates are noted as `priv.newkey|<path>`
     so they're removed again if left empty. A Mono test of apply/change/undo passed.
   - IPv6 privacy addresses: warning only, from `netsh interface ipv6 show privacy`.
+  - Count blocked sites (`Blocks` in Net.cs): turns on the Windows log
+    `Microsoft-Windows-DNS-Client/Operational` with `wevtutil sl` (size raised to 8 MB if smaller;
+    the original enabled/maxSize saved as `priv.dnslog` and put back on undo). Every 3 minutes,
+    and when the window refreshes, reads new event 3008 entries (from `blocks.last`) whose
+    QueryStatus is 9003 (name doesn't exist), skips local names, and asks Quad9 about each one
+    over DoH (the chosen service's URL). Quad9 answers a block with NXDOMAIN and AUTHORITY 0;
+    a name that really doesn't exist has AUTHORITY 1 (docs.quad9.net FAQ). Quad9's private-name
+    answers carry extended error 29 and aren't counted. Stores `blocks.count`, `blocks.since`
+    and the last five names in `blocks.recent`. Turning protection off stops the log but keeps
+    the count; turning the option off also clears it. A fourth "BLOCKED" tile shows while
+    counting and protected; clicking it lists recent blocks. Limits: browsers with their own
+    DoH bypass the Windows log, and blocks while the app isn't running can be missed if the log
+    wraps. The live check against Quad9 couldn't be run in the sandbox (no network to Quad9).
 - Warnings (shown while protected): hidden-network Wi-Fi profiles (`netsh wlan export profile`
   without keys, look for `<nonBroadcast>true`, cached 10 minutes) and a PC name containing the
   user's name (`Environment.MachineName` vs `Environment.UserName`). Both only advise.
@@ -148,6 +161,9 @@ From it we made, in order:
   protected" and restart, turn off and check the internet still works.
 - The Privacy tab hasn't been tried on Windows. Check each option turns on and is undone
   when protection is turned off (registry values, browsers showing the Quad9 setting, Wi-Fi).
+- Count blocked sites hasn't been tried on Windows. Test: turn it on, visit
+  isitblocked.org (Quad9's test domain, blocked on purpose), wait a few minutes or reopen the
+  window, and the Blocked tile should go up by one.
 - No code-signing certificate, so Windows SmartScreen warns on first run.
 
 ## Where things are
@@ -159,5 +175,6 @@ From it we made, in order:
 
 ## Ideas for later
 
-- Show how many lookups Quad9 blocked (would need local logging).
+- Exact block counting with a local DNS relay, as a separate installed "Aegis DNS Service"
+  (decided against for the portable app: it would break DNS whenever it isn't running).
 - Code signing.

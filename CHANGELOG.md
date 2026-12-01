@@ -6,6 +6,7 @@
   - Stop DNS leaks: turns off smart multi-homed name resolution, LLMNR and NetBIOS
   - Set browsers to Quad9: Chrome, Edge, Brave and Firefox use Quad9's encrypted DNS
   - Random Wi-Fi address: a different hardware address on each Wi-Fi network. If the Wi-Fi adapter doesn't support Windows' own option, Aegis DNS sets a random address through the driver and picks a new one between networks
+  - Count blocked sites: a Blocked tile shows how many dangerous lookups Quad9 blocked. Click it to see the last five. Off by default, because Windows keeps a log of the sites you look up while it's on
 - Warns if IPv6 privacy addresses have been turned off
 - Warns if a saved Wi-Fi network is set to connect even when hidden, which makes your PC call out its name everywhere
 - Warns if your PC's name includes your name, since Windows sends it to every network

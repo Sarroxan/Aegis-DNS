@@ -6,6 +6,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Globalization;
 using System.Linq;
 using System.Net.NetworkInformation;
 using System.Security.Principal;
@@ -30,6 +31,7 @@ namespace AegisDns
         readonly System.Threading.Timer netDebounce;
         NotifyIcon tray;
         bool startHidden, exiting, trayTipShown, restoring;
+        readonly System.Windows.Forms.Timer blockTimer = new System.Windows.Forms.Timer { Interval = 3 * 60 * 1000 };
 
         // state shown on screen
         bool connected, configured, busy, checking;
@@ -99,6 +101,9 @@ namespace AegisDns
                 if (dirty) Invalidate(new Rectangle(0, 0, ClientSize.Width, S(420)));
                 if (!busy && !checking && glow == glowTarget) anim.Stop();
             };
+
+            blockTimer.Tick += (s, e) => PollBlocks();
+            blockTimer.Start();
 
             netDebounce = new System.Threading.Timer(_ => Ui(OnNetworkSettled), null, Timeout.Infinite, Timeout.Infinite);
             NetworkChange.NetworkAddressChanged += (s, e) => netDebounce.Change(5000, Timeout.Infinite);
@@ -256,6 +261,7 @@ namespace AegisDns
 
         void RefreshStatus(bool runCheck)
         {
+            if (runCheck) PollBlocks();
             var list = SafeFind();
             var real = list.Where(a => !a.IsVpn).ToList();
             var vpns = list.Where(a => a.IsVpn).ToList();
@@ -431,12 +437,56 @@ namespace AegisDns
             Theme.Text(g, sub, Theme.F(10.5f), new Rectangle(S(24), S(374), W - S(48), S(26)), subColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             Theme.Text(g, progress, Theme.F(9f), new Rectangle(S(24), S(484), W - S(48), S(24)), progressBad ? Theme.Bad : Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
 
-            float tx = 32 * s, ty = 520 * s, tw = (456 * s - 20 * s) / 3f, th = 76 * s;
+            int n = ShowBlockedTile ? 4 : 3;
+            float tx = 32 * s, ty = 520 * s, tw = (456 * s - 10 * s * (n - 1)) / n, th = 76 * s;
             DrawTile(g, new RectangleF(tx, ty, tw, th), "NETWORK", tNetwork, Theme.Ink);
             DrawTile(g, new RectangleF(tx + tw + 10 * s, ty, tw, th), "DNS", tDns, Theme.Ink);
             DrawTile(g, new RectangleF(tx + (tw + 10 * s) * 2, ty, tw, th), "ENCRYPTED", tEnc, tEncColor);
+            if (n == 4)
+            {
+                blockedTile = new RectangleF(tx + (tw + 10 * s) * 3, ty, tw, th);
+                DrawTile(g, blockedTile, "BLOCKED", Blocks.Count.ToString("N0", CultureInfo.CurrentCulture), Theme.Accent);
+            }
 
             using (var p = new Pen(Theme.Line)) g.DrawLine(p, 0, 674 * s, W, 674 * s);
+        }
+
+        // The Blocked tile shows while counting is on and protection is on
+        bool ShowBlockedTile { get { return Settings.CountBlocks && configured; } }
+        RectangleF blockedTile;
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            Cursor = ShowBlockedTile && blockedTile.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            if (ShowBlockedTile && blockedTile.Contains(e.Location)) ShowBlocks(this);
+        }
+
+        public void ShowBlocks(IWin32Window owner)
+        {
+            var recent = Blocks.Recent;
+            string msg = "Quad9 has blocked " + Blocks.Count.ToString("N0", CultureInfo.CurrentCulture) + (Blocks.Count == 1 ? " dangerous lookup" : " dangerous lookups") +
+                         " since " + Blocks.Since.ToString("d MMMM yyyy", CultureInfo.CurrentCulture) + ".";
+            if (recent.Count > 0)
+                msg += "\n\nMost recent:\n" + string.Join("\n", recent.Select(x => "• " + x)) +
+                       "\n\nIf you trust one of these sites, use “Report a blocked site” to ask Quad9 to check it.";
+            msg += "\n\nThis counts lookups made through Windows. Browsers using their own secure DNS aren’t included, and lookups while Aegis DNS isn’t running may be missed.";
+            using (var f = new InfoForm("Blocked by Quad9", msg)) f.ShowDialog(owner ?? (Visible ? this : null));
+        }
+
+        void PollBlocks()
+        {
+            if (!Settings.CountBlocks || !Settings.WantProtected) return;
+            var svc = Settings.Svc;
+            new Thread(() =>
+            {
+                try { if (Blocks.Poll(svc)) Ui(() => Invalidate(new Rectangle(0, S(510), ClientSize.Width, S(100)))); } catch { }
+            }) { IsBackground = true }.Start();
         }
 
         void DrawTile(Graphics g, RectangleF r, string label, string value, Color valueColor)
@@ -617,7 +667,7 @@ namespace AegisDns
 
         static string PrivacyState()
         {
-            return string.Join(",", Settings.RequireEncryption, Settings.StopLeaks, Settings.BrowserDoh, Settings.RandomWifi);
+            return string.Join(",", Settings.RequireEncryption, Settings.StopLeaks, Settings.BrowserDoh, Settings.RandomWifi, Settings.CountBlocks);
         }
 
         void OpenSettings()
@@ -657,7 +707,7 @@ namespace AegisDns
             Text = "Aegis DNS settings";
             Font = Theme.F(10f);
             AutoScaleMode = AutoScaleMode.None;
-            ClientSize = new Size(Theme.S(460), Theme.S(690));
+            ClientSize = new Size(Theme.S(460), Theme.S(732));
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
@@ -733,12 +783,31 @@ namespace AegisDns
                 wifi);
             wifi.CheckedChanged += (s, e) => Settings.RandomWifi = wifi.Checked;
 
-            Add(new Label { Text = "These only apply while protection is on. Turning protection off puts everything back as it was.", Font = Theme.F(9f), Tag = "muted" }, 24, 486, 412, 44);
+            var count = new ToggleSwitch { Checked = Settings.CountBlocks, AccessibleName = "Count blocked sites" };
+            Row(476, "Count blocked sites",
+                "Shows how many dangerous sites Quad9 blocked. To count them, Windows keeps a log of the sites you look up while this is on.",
+                count);
+            count.CheckedChanged += (s, e) => Settings.CountBlocks = count.Checked;
+
+            var recent = new TextLink { Text = "See recent blocks", Font = Theme.F(9.5f) };
+            Theme.Place(recent, 22, 560, 200, 26);
+            recent.Click += (s, e) =>
+            {
+                var main = Application.OpenForms.OfType<MainForm>().FirstOrDefault();
+                if (main != null) main.ShowBlocks(this);
+            };
+            Put(recent);
+            var reset = new TextLink { Text = "Reset count", Font = Theme.F(9.5f), AlignRight = true };
+            Theme.Place(reset, 236, 560, 200, 26);
+            reset.Click += (s, e) => { Blocks.Reset(); if (Settings.CountBlocks) Settings.Set("blocks.since", DateTime.Now.ToString("o", CultureInfo.InvariantCulture)); Settings.Save(); };
+            Put(reset);
+
+            Add(new Label { Text = "These only apply while protection is on. Turning protection off puts everything back as it was.", Font = Theme.F(9f), Tag = "muted" }, 24, 602, 412, 44);
 
             // ---------- bottom ----------
             group = null;
             var done = new PillButton { Text = "Done", Font = Theme.F(10.5f, FontStyle.Bold) };
-            Theme.Place(done, 24, 620, 412, 48);
+            Theme.Place(done, 24, 664, 412, 48);
             done.Click += (s, e) => Close();
             Controls.Add(done);
 

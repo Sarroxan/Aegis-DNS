@@ -91,6 +91,7 @@ namespace AegisDns
         public static bool StopLeaks { get { return Bool("stop_leaks", false); } set { SetBool("stop_leaks", value); } }
         public static bool BrowserDoh { get { return Bool("browser_doh", false); } set { SetBool("browser_doh", value); } }
         public static bool RandomWifi { get { return Bool("random_wifi", false); } set { SetBool("random_wifi", value); } }
+        public static bool CountBlocks { get { return Bool("count_blocks", false); } set { SetBool("count_blocks", value); } }
         public static Service Svc { get { return Service.Get(Get("service", "standard")); } set { Set("service", value.Key); } }
     }
 
@@ -556,6 +557,9 @@ namespace AegisDns
             if (Settings.RandomWifi) note += WifiOn();
             else UndoWifi();
 
+            if (Settings.CountBlocks) Blocks.Start();
+            else { Blocks.Stop(); Blocks.Reset(); }
+
             Settings.Save();
             return note;
         }
@@ -567,6 +571,7 @@ namespace AegisDns
                 UndoLeaks();
                 UndoBrowsers();
                 UndoWifi();
+                Blocks.Stop();  // keeps the count, so it carries on next time
                 Settings.Save();
             }
         }
@@ -862,6 +867,231 @@ namespace AegisDns
                 System.Threading.Thread.Sleep(500);
             }
             return false;
+        }
+    }
+
+    // Counts lookups Quad9 blocked. Windows' DNS Client log (turned on only while counting)
+    // lists lookups that failed with "name doesn't exist". Each name is then asked of Quad9
+    // over encrypted DNS: Quad9 answers a block with NXDOMAIN and an empty AUTHORITY section,
+    // and a name that really doesn't exist with one authority record.
+    static class Blocks
+    {
+        const string Log = "Microsoft-Windows-DNS-Client/Operational";
+        const long LogSize = 8 * 1024 * 1024;
+        static readonly object Gate = new object();
+        static readonly Dictionary<string, DateTime> seen = new Dictionary<string, DateTime>();
+
+        public static int Count { get { int n; return int.TryParse(Settings.Get("blocks.count", "0"), out n) ? n : 0; } }
+        public static DateTime Since
+        {
+            get { DateTime d; return DateTime.TryParse(Settings.Get("blocks.since", ""), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out d) ? d : DateTime.Now; }
+        }
+        public static List<string> Recent { get { return Settings.Get("blocks.recent", "").Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries).ToList(); } }
+
+        public static void Reset()
+        {
+            Settings.Remove("blocks.count");
+            Settings.Remove("blocks.recent");
+            Settings.Remove("blocks.since");
+            lock (seen) seen.Clear();
+        }
+
+        static string Wevtutil(string args) { return Net.Run(Path.Combine(Environment.SystemDirectory, "wevtutil.exe"), args, false); }
+
+        // Turns the log on, after saving how it was
+        public static void Start()
+        {
+            if (Settings.Get("priv.dnslog", null) == null)
+            {
+                string o = Wevtutil("gl " + Log);
+                var en = Regex.Match(o, @"enabled:\s*(true|false)", RegexOptions.IgnoreCase);
+                var ms = Regex.Match(o, @"maxSize:\s*(\d+)", RegexOptions.IgnoreCase);
+                if (!en.Success || !ms.Success) return;  // can't read it, so don't change it
+                Settings.Set("priv.dnslog", en.Groups[1].Value.ToLowerInvariant() + "|" + ms.Groups[1].Value);
+                long size = long.Parse(ms.Groups[1].Value, CultureInfo.InvariantCulture);
+                Wevtutil("sl " + Log + " /e:true" + (size < LogSize ? " /ms:" + LogSize.ToString(CultureInfo.InvariantCulture) : ""));
+            }
+            if (Settings.Get("blocks.since", null) == null) Settings.Set("blocks.since", DateTime.Now.ToString("o", CultureInfo.InvariantCulture));
+            if (Settings.Get("blocks.last", null) == null) Settings.Set("blocks.last", NewestRecord().ToString(CultureInfo.InvariantCulture));
+        }
+
+        // Puts the log back exactly as it was
+        public static void Stop()
+        {
+            string saved = Settings.Get("priv.dnslog", null);
+            if (saved != null)
+            {
+                var p = saved.Split('|');
+                Wevtutil("sl " + Log + " /e:" + p[0] + " /ms:" + p[1]);
+                Settings.Remove("priv.dnslog");
+            }
+            Settings.Remove("blocks.last");
+        }
+
+        static long NewestRecord()
+        {
+            try
+            {
+                var q = new System.Diagnostics.Eventing.Reader.EventLogQuery(Log, System.Diagnostics.Eventing.Reader.PathType.LogName) { ReverseDirection = true };
+                using (var r = new System.Diagnostics.Eventing.Reader.EventLogReader(q))
+                using (var e = r.ReadEvent()) return e != null && e.RecordId.HasValue ? e.RecordId.Value : 0;
+            }
+            catch { return 0; }
+        }
+
+        // Reads new failed lookups and counts the ones Quad9 blocked. Returns true if the count changed.
+        public static bool Poll(Service s)
+        {
+            if (!Settings.CountBlocks || !Settings.WantProtected || Settings.Get("blocks.last", null) == null) return false;
+            lock (Gate)
+            {
+                long last;
+                long.TryParse(Settings.Get("blocks.last", "0"), out last);
+                if (NewestRecord() < last) last = 0;  // the log was cleared
+
+                var names = new HashSet<string>();
+                try
+                {
+                    var q = new System.Diagnostics.Eventing.Reader.EventLogQuery(Log, System.Diagnostics.Eventing.Reader.PathType.LogName,
+                        "*[System[(EventID=3008) and (EventRecordID>" + last.ToString(CultureInfo.InvariantCulture) + ")]]");
+                    using (var r = new System.Diagnostics.Eventing.Reader.EventLogReader(q))
+                    {
+                        for (int i = 0; i < 20000; i++)
+                        {
+                            using (var e = r.ReadEvent())
+                            {
+                                if (e == null) break;
+                                if (e.RecordId.HasValue) last = Math.Max(last, e.RecordId.Value);
+                                string name = FailedName(e.ToXml());
+                                if (name != null) names.Add(name);
+                            }
+                        }
+                    }
+                }
+                catch { return false; }
+                Settings.Set("blocks.last", last.ToString(CultureInfo.InvariantCulture));
+
+                int added = 0;
+                var recent = Recent;
+                foreach (var name in names.Take(60))
+                {
+                    lock (seen)
+                    {
+                        DateTime t;
+                        if (seen.TryGetValue(name, out t) && DateTime.UtcNow - t < TimeSpan.FromMinutes(30)) continue;
+                        seen[name] = DateTime.UtcNow;
+                    }
+                    if (!IsBlocked(name, s.Doh)) continue;
+                    added++;
+                    recent.Remove(name);
+                    recent.Insert(0, name);
+                }
+                if (added > 0)
+                {
+                    Settings.Set("blocks.count", (Count + added).ToString(CultureInfo.InvariantCulture));
+                    Settings.Set("blocks.recent", string.Join("|", recent.Take(5)));
+                }
+                Settings.Save();
+                return added > 0;
+            }
+        }
+
+        // The name from a DNS Client 3008 event that failed with "name doesn't exist" (9003), or null
+        public static string FailedName(string xml)
+        {
+            var status = Regex.Match(xml, @"<Data Name=['""]QueryStatus['""]>(\d+)</Data>");
+            if (!status.Success || status.Groups[1].Value != "9003") return null;
+            var m = Regex.Match(xml, @"<Data Name=['""]QueryName['""]>([^<]+)</Data>");
+            if (!m.Success) return null;
+            string name = System.Net.WebUtility.HtmlDecode(m.Groups[1].Value).Trim().TrimEnd('.').ToLowerInvariant();
+            return Worth(name) ? name : null;
+        }
+
+        // Skips local names that never go to Quad9 as real lookups
+        static readonly string[] LocalEndings = { ".local", ".lan", ".home", ".internal", ".localdomain", ".corp", ".arpa", ".localhost", ".test", ".invalid" };
+        public static bool Worth(string name)
+        {
+            if (name.Length == 0 || name.Length > 253 || name.IndexOf('.') < 0) return false;
+            if (!Regex.IsMatch(name, @"^[a-z0-9_-]{1,63}(\.[a-z0-9_-]{1,63})+$")) return false;
+            foreach (var end in LocalEndings) if (name.EndsWith(end, StringComparison.Ordinal)) return false;
+            if (name.StartsWith("wpad.", StringComparison.Ordinal)) return false;
+            return true;
+        }
+
+        // Asks Quad9 (over DNS over HTTPS) whether it blocks this name
+        static bool IsBlocked(string name, string doh)
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;  // TLS 1.2
+                byte[] query = BuildQuery(name);
+                string b64 = Convert.ToBase64String(query).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+                var req = (HttpWebRequest)WebRequest.Create(doh + "?dns=" + b64);
+                req.Accept = "application/dns-message";
+                req.Timeout = 6000; req.ReadWriteTimeout = 6000;
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var st = resp.GetResponseStream())
+                using (var ms = new MemoryStream())
+                {
+                    st.CopyTo(ms);
+                    return IsBlockResponse(ms.ToArray());
+                }
+            }
+            catch { return false; }
+        }
+
+        public static byte[] BuildQuery(string name)
+        {
+            var b = new List<byte> { 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1 };  // id 0 (RFC 8484), RD, 1 question, 1 additional
+            foreach (var label in name.Split('.'))
+            {
+                var bytes = Encoding.ASCII.GetBytes(label);
+                b.Add((byte)bytes.Length); b.AddRange(bytes);
+            }
+            b.AddRange(new byte[] { 0, 0, 1, 0, 1 });                       // root, type A, class IN
+            b.AddRange(new byte[] { 0, 0, 41, 4, 208, 0, 0, 0, 0, 0, 0 });  // OPT: 1232-byte UDP size, so Quad9 can add extended errors
+            return b.ToArray();
+        }
+
+        // A Quad9 block: NXDOMAIN, no answers, no authority records, and not the "Synthesized"
+        // extended error (29) Quad9 uses for private names it answers itself.
+        public static bool IsBlockResponse(byte[] r)
+        {
+            if (r == null || r.Length < 12) return false;
+            if ((r[2] & 0x80) == 0 || (r[3] & 0x0F) != 3) return false;
+            int qd = r[4] << 8 | r[5], an = r[6] << 8 | r[7], ns = r[8] << 8 | r[9], ar = r[10] << 8 | r[11];
+            if (an != 0 || ns != 0) return false;
+            int i = 12;
+            for (int q = 0; q < qd; q++) { i = SkipName(r, i); i += 4; }
+            for (int a = 0; a < ar && i + 10 <= r.Length; a++)
+            {
+                i = SkipName(r, i);
+                if (i + 10 > r.Length) break;
+                int type = r[i] << 8 | r[i + 1];
+                int len = r[i + 8] << 8 | r[i + 9];
+                int rd = i + 10;
+                if (type == 41)
+                    for (int o = rd; o + 4 <= rd + len && o + 4 <= r.Length; )
+                    {
+                        int code = r[o] << 8 | r[o + 1], olen = r[o + 2] << 8 | r[o + 3];
+                        if (code == 15 && olen >= 2 && o + 6 <= r.Length && (r[o + 4] << 8 | r[o + 5]) == 29) return false;
+                        o += 4 + olen;
+                    }
+                i = rd + len;
+            }
+            return true;
+        }
+
+        static int SkipName(byte[] r, int i)
+        {
+            while (i < r.Length)
+            {
+                int l = r[i];
+                if (l == 0) return i + 1;
+                if ((l & 0xC0) == 0xC0) return i + 2;
+                i += l + 1;
+            }
+            return i;
         }
     }
 }
