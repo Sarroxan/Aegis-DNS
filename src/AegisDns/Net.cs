@@ -99,12 +99,29 @@ namespace AegisDns
         public static bool NoWpad { get { return Bool("no_wpad", false); } set { SetBool("no_wpad", value); } }
         public static bool NoOpenHotspots { get { return Bool("no_open_hotspots", false); } set { SetBool("no_open_hotspots", value); } }
         public static bool NoMdns { get { return Bool("no_mdns", false); } set { SetBool("no_mdns", value); } }
+        public static bool VpnLock { get { return Bool("vpn_lock", false); } set { SetBool("vpn_lock", value); } }
+        public static bool NoUpdateSharing { get { return Bool("no_update_sharing", false); } set { SetBool("no_update_sharing", value); } }
         public static Service Svc { get { return Service.Get(Get("service", "standard")); } set { Set("service", value.Key); } }
     }
 
     static class Net
     {
         static readonly Regex VpnWords = new Regex(@"vpn|tap-windows|wintun|wireguard|openvpn|nordlynx|mullvad|proton|expressvpn|fortinet|anyconnect|globalprotect|zscaler|tailscale|zerotier|hamachi", RegexOptions.IgnoreCase);
+
+        // Names of every wired or Wi-Fi adapter that isn't a VPN, connected or not
+        public static List<string> PhysicalAdapterNames()
+        {
+            try
+            {
+                return NetworkInterface.GetAllNetworkInterfaces()
+                    .Where(n => (n.NetworkInterfaceType == NetworkInterfaceType.Ethernet || n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ||
+                                 n.NetworkInterfaceType == NetworkInterfaceType.GigabitEthernet || n.NetworkInterfaceType == NetworkInterfaceType.FastEthernetT ||
+                                 n.NetworkInterfaceType == NetworkInterfaceType.FastEthernetFx)
+                                && !VpnWords.IsMatch(n.Description + " " + n.Name))
+                    .Select(n => n.Name).Distinct().ToList();
+            }
+            catch { return new List<string>(); }
+        }
 
         public static List<Adapter> FindConnected()
         {
@@ -346,15 +363,18 @@ namespace AegisDns
                 Directory.CreateDirectory(dir);
                 var names = HiddenNetworks(WlanProfiles());
                 if (names.Count > 0)
+                {
+                    var fixNames = names.ToList();
                     hiddenCache = new Warning
                     {
                         Title = names.Count == 1 ? "A saved Wi-Fi network gives away its name" : "Saved Wi-Fi networks give away their names",
                         Fix = "Windows is set to look for " + string.Join(", ", names.Select(x => "“" + x + "”")) + " even when it isn’t broadcasting. " +
                               "So your PC calls out " + (names.Count == 1 ? "that name" : "those names") + " wherever you go, and anyone nearby can see it.\n\n" +
-                              "To stop it, open Command Prompt as administrator and run this for each network:\n" +
-                              "netsh wlan set profileparameter name=\"" + names[0] + "\" nonBroadcast=no\n\n" +
-                              "Only keep it on for a network that really is hidden, and you can't change the router."
+                              "Click “Fix it” to stop it. It's put back as it was when you turn protection off. Only keep it on for a network that really is hidden.",
+                        ActionText = "Fix it",
+                        Act = () => { Privacy.FixHiddenNetworks(fixNames); hiddenAt = DateTime.MinValue; }
                     };
+                }
             }
             catch { }
             finally { try { Directory.Delete(dir, true); } catch { } }
@@ -585,6 +605,8 @@ namespace AegisDns
             if (Settings.LockDns) LockDnsOn(adapters, s); else UndoLockDns();
             if (Settings.HidePublic) HidePublicOn(); else UndoHidePublic();
             if (Settings.BlockInbound) BlockInboundOn(); else UndoBlockInbound();
+            if (Settings.NoUpdateSharing) Put(DeliveryOpt, "DODownloadMode", 0, RegistryValueKind.DWord); else Undo(DeliveryOpt, "DODownloadMode");
+            if (Settings.VpnLock) note += VpnLockOn(s); else { UndoVpnLock(); Settings.Remove("vpnlock.servers"); }
 
             if (Settings.BrowserDoh)
             {
@@ -624,6 +646,9 @@ namespace AegisDns
                 UndoHidePublic();
                 UndoBlockInbound();
                 UndoIpv6Privacy();
+                UndoHidden();
+                Undo(DeliveryOpt, "DODownloadMode");
+                UndoVpnLock();  // keeps the learned VPN servers for next time
                 Blocks.Stop();  // keeps the count, so it carries on next time
                 TidyKeys();
                 Settings.Save();
@@ -637,7 +662,9 @@ namespace AegisDns
             {
                 if (!Settings.WantProtected) return;
                 Net.FlushCache();  // so the next network can't see what was looked up on the last one
-                if (Settings.RandomWifi) { WifiOn(); Settings.Save(); }
+                if (Settings.RandomWifi) WifiOn();
+                if (Settings.VpnLock) VpnLockOn(Settings.Svc);  // learns a newly connected VPN's server
+                Settings.Save();
             }
         }
 
@@ -883,23 +910,224 @@ namespace AegisDns
         // Every address except the Quad9 servers in use, as firewall ranges
         public static List<string> OtherAddresses(Service s)
         {
+            return Except(s.V4.Concat(s.V6));
+        }
+
+        // Every address except the given addresses and CIDR blocks (e.g. "10.0.0.0/8"), as ranges
+        public static List<string> Except(IEnumerable<string> keep)
+        {
             var list = new List<string>();
-            foreach (var fam in new[] { s.V4, s.V6 })
+            var blocks = keep.Select(Block).Where(b => b != null).ToList();
+            foreach (int len in new[] { 4, 16 })
             {
-                var ips = fam.Select(x => IPAddress.Parse(x).GetAddressBytes()).OrderBy(b => b, ByteOrder.Instance).ToList();
-                int len = ips[0].Length;
+                var fam = blocks.Where(b => b[0].Length == len).OrderBy(b => b[0], ByteOrder.Instance).ToList();
                 byte[] from = new byte[len];
                 bool more = true;
-                foreach (var ip in ips)
+                foreach (var b in fam)
                 {
-                    if (ByteOrder.Instance.Compare(from, ip) < 0) list.Add(new IPAddress(from) + "-" + new IPAddress(Step(ip, -1)));
-                    if (ip.All(x => x == 0xFF)) { more = false; break; }
-                    from = Step(ip, 1);
+                    if (ByteOrder.Instance.Compare(from, b[0]) < 0) list.Add(new IPAddress(from) + "-" + new IPAddress(Step(b[0], -1)));
+                    if (b[1].All(x => x == 0xFF)) { more = false; break; }
+                    var next = Step(b[1], 1);
+                    if (ByteOrder.Instance.Compare(next, from) > 0) from = next;
                 }
                 if (more) list.Add(new IPAddress(from) + "-" + new IPAddress(Enumerable.Repeat((byte)0xFF, len).ToArray()));
             }
             return list;
         }
+
+        // An address or CIDR block as {first, last}, or null
+        static byte[][] Block(string text)
+        {
+            string[] p = text.Split('/');
+            IPAddress ip;
+            if (!IPAddress.TryParse(p[0], out ip)) return null;
+            var first = ip.GetAddressBytes();
+            int bits = first.Length * 8;
+            if (p.Length == 2 && (!int.TryParse(p[1], out bits) || bits < 0 || bits > first.Length * 8)) return null;
+            var last = (byte[])first.Clone();
+            for (int i = 0; i < first.Length; i++)
+            {
+                int keepBits = Math.Max(0, Math.Min(8, bits - i * 8));
+                byte mask = (byte)(keepBits == 0 ? 0 : 0xFF << (8 - keepBits));
+                first[i] = (byte)(first[i] & mask);
+                last[i] = (byte)(first[i] | ~mask);
+            }
+            return new[] { first, last };
+        }
+
+        // ---------- block the internet if the VPN drops ----------
+        // While the VPN is connected, its server addresses are learned. A firewall rule then blocks
+        // everything on the normal (non-VPN) connections except those servers, the local network and
+        // Quad9, so if the VPN drops nothing leaks out, and the VPN can still reconnect.
+
+        const string VpnGroup = "Aegis DNS VPN";
+        static readonly string[] LocalBlocks =
+        {
+            "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255",
+            "fe80::/10", "fc00::/7", "ff00::/8",
+        };
+
+        static string VpnLockOn(Service s)
+        {
+            LearnVpnServers();
+            var servers = Settings.Get("vpnlock.servers", "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).ToList();
+            if (servers.Count == 0) return " To use “Block internet if the VPN drops”, connect your VPN once so Aegis DNS can learn its server.";
+            var aliases = Net.PhysicalAdapterNames().Select(a => "'" + a.Replace("'", "''") + "'").ToList();
+            if (aliases.Count == 0) return "";
+            var ranges = Except(servers.Concat(LocalBlocks).Concat(s.V4).Concat(s.V6));
+            Net.PowerShell(
+                "Remove-NetFirewallRule -Group '" + VpnGroup + "' -ErrorAction SilentlyContinue;" +
+                "New-NetFirewallRule -Name 'AegisDNS-VPN-Lock' -DisplayName 'Aegis DNS: block the internet if the VPN drops' -Group '" + VpnGroup + "'" +
+                " -Direction Outbound -Action Block -RemoteAddress " + string.Join(",", ranges.Select(r => "'" + r + "'")) +
+                " -InterfaceAlias " + string.Join(",", aliases) + " | Out-Null");
+            Settings.Set("priv.vpnlock", "1");
+            return "";
+        }
+
+        static void UndoVpnLock()
+        {
+            if (Settings.Get("priv.vpnlock", null) == null) return;
+            Net.PowerShell("Remove-NetFirewallRule -Group '" + VpnGroup + "' -ErrorAction SilentlyContinue");
+            Settings.Remove("priv.vpnlock");
+        }
+
+        // Adds the servers of any connected VPN to the remembered list
+        static void LearnVpnServers()
+        {
+            var found = new List<string>();
+            var physical = new HashSet<string>(Net.PhysicalAdapterNames(), StringComparer.OrdinalIgnoreCase);
+            if (Net.FindConnected().Any(a => a.IsVpn))
+            {
+                // Most VPNs add a route to their server through the normal connection
+                string o = Net.PowerShell("Get-NetRoute -ErrorAction SilentlyContinue | Where-Object { $_.DestinationPrefix -match '/(32|128)$' } | " +
+                                          "ForEach-Object { $_.DestinationPrefix + '|' + $_.NextHop + '|' + $_.InterfaceAlias }");
+                found.AddRange(VpnRoutes(o, physical));
+            }
+            // WireGuard binds to the normal connection instead, but can list its servers
+            string wg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"WireGuard\wg.exe");
+            if (File.Exists(wg))
+            {
+                try { found.AddRange(WireGuardEndpoints(Net.Run(wg, "show all endpoints", false))); } catch { }
+            }
+            var known = Settings.Get("vpnlock.servers", "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).ToList();
+            foreach (var ip in found) if (!known.Contains(ip)) known.Add(ip);
+            if (known.Count > 0) Settings.Set("vpnlock.servers", string.Join(",", known.Take(64)));
+        }
+
+        // Single-address routes through a gateway on a normal connection, to a public address
+        public static List<string> VpnRoutes(string routeLines, ICollection<string> physical)
+        {
+            var list = new List<string>();
+            foreach (var line in routeLines.Split('\n'))
+            {
+                var p = line.Trim().Split('|');
+                if (p.Length != 3 || !physical.Contains(p[2].Trim())) continue;
+                string hop = p[1].Trim();
+                if (hop == "0.0.0.0" || hop == "::" || hop.Length == 0) continue;
+                IPAddress ip;
+                if (!IPAddress.TryParse(p[0].Split('/')[0], out ip) || !IsPublic(ip)) continue;
+                list.Add(ip.ToString());
+            }
+            return list.Distinct().ToList();
+        }
+
+        // "tunnel <tab> key <tab> 1.2.3.4:51820" or "[2001:db8::1]:51820"
+        public static List<string> WireGuardEndpoints(string output)
+        {
+            var list = new List<string>();
+            foreach (var line in output.Split('\n'))
+            {
+                var p = line.Trim().Split('\t');
+                if (p.Length < 3) continue;
+                string ep = p[p.Length - 1].Trim();
+                string host = ep.StartsWith("[") ? ep.Substring(1, Math.Max(0, ep.IndexOf(']') - 1)) : ep.Contains(":") ? ep.Substring(0, ep.LastIndexOf(':')) : ep;
+                IPAddress ip;
+                if (IPAddress.TryParse(host, out ip) && IsPublic(ip)) list.Add(ip.ToString());
+            }
+            return list.Distinct().ToList();
+        }
+
+        static bool IsPublic(IPAddress ip)
+        {
+            if (IPAddress.IsLoopback(ip) || ip.IsIPv6LinkLocal || ip.IsIPv6Multicast || ip.IsIPv6SiteLocal) return false;
+            var b = ip.GetAddressBytes();
+            if (b.Length == 4)
+                return !(b[0] == 10 || b[0] == 0 || b[0] >= 224 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
+                         (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254) || (b[0] == 100 && b[1] >= 64 && b[1] <= 127));
+            return (b[0] & 0xFE) != 0xFC;
+        }
+
+        // ---------- hidden networks ----------
+        const string Hidden = "priv.hidden|";
+
+        public static void FixHiddenNetworks(List<string> names)
+        {
+            lock (Gate)
+            {
+                foreach (var name in names)
+                {
+                    if (name.IndexOf('"') >= 0) continue;
+                    Net.Run(Path.Combine(Environment.SystemDirectory, "netsh.exe"), "wlan set profileparameter name=\"" + name + "\" nonBroadcast=no", false);
+                    if (Settings.Get(Hidden + name, null) == null) Settings.Set(Hidden + name, "yes");
+                }
+                Settings.Save();
+            }
+        }
+        static void UndoHidden()
+        {
+            foreach (var k in Settings.KeysStarting(Hidden))
+            {
+                try { Net.Run(Path.Combine(Environment.SystemDirectory, "netsh.exe"), "wlan set profileparameter name=\"" + k.Substring(Hidden.Length) + "\" nonBroadcast=yes", false); } catch { }
+                Settings.Remove(k);
+            }
+        }
+
+        // ---------- Windows Update sharing ----------
+        const string DeliveryOpt = @"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization";
+
+        // ---------- network history ----------
+        const string NetList = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList";
+
+        // Removes Windows' records of networks you've joined, except the ones you're on now.
+        // Returns how many were removed. This can't be undone, so the app asks first.
+        public static int ClearNetworkHistory(ICollection<string> keepNames)
+        {
+            int removed = 0;
+            var gone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var profiles = Hklm.OpenSubKey(NetList + @"\Profiles", true))
+            {
+                if (profiles == null) return 0;
+                foreach (var guid in profiles.GetSubKeyNames())
+                {
+                    string name;
+                    using (var k = profiles.OpenSubKey(guid)) name = k == null ? null : k.GetValue("ProfileName") as string;
+                    if (name != null && keepNames.Contains(name)) continue;
+                    try { profiles.DeleteSubKeyTree(guid); gone.Add(guid); removed++; } catch { }
+                }
+            }
+            foreach (var kind in new[] { "Managed", "Unmanaged" })
+            {
+                using (var sigs = Hklm.OpenSubKey(NetList + @"\Signatures\" + kind, true))
+                {
+                    if (sigs == null) continue;
+                    foreach (var sig in sigs.GetSubKeyNames())
+                    {
+                        string guid;
+                        using (var k = sigs.OpenSubKey(sig)) guid = k == null ? null : k.GetValue("ProfileGuid") as string;
+                        if (guid != null && gone.Contains(guid)) { try { sigs.DeleteSubKeyTree(sig); } catch { } }
+                    }
+                }
+            }
+            return removed;
+        }
+
+        public static int ClearNetworkHistory()
+        {
+            var keep = new HashSet<string>(Net.PowerShell("Get-NetConnectionProfile -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }")
+                .Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0), StringComparer.OrdinalIgnoreCase);
+            return ClearNetworkHistory(keep);
+        }
+
         static byte[] Step(byte[] ip, int d)
         {
             var b = (byte[])ip.Clone();

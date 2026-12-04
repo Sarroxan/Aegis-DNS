@@ -112,7 +112,27 @@ From it we made, in order:
     counting and protected; clicking it lists recent blocks. Limits: browsers with their own
     DoH bypass the Windows log, and blocks while the app isn't running can be missed if the log
     wraps. The live check against Quad9 couldn't be run in the sandbox (no network to Quad9).
-- Network tab (unreleased), all off by default, applied and undone the same way as the Privacy tab:
+- Settings tabs (unreleased): General | Privacy (encryption, leaks, browsers, update sharing, block
+  counter) | Network (Lock DNS, VPN lock, WPAD, mDNS, clear history) | Wi-Fi (random address, hide
+  on public, block incoming on public, open hotspots).
+- Block internet if the VPN drops (`vpn_lock`): `LearnVpnServers` remembers VPN server addresses in
+  `vpnlock.servers` from /32 and /128 routes through a gateway on a normal adapter (most VPNs add
+  one) and from `wg.exe show all endpoints` (WireGuard binds instead of routing). A firewall rule
+  (group "Aegis DNS VPN", `AegisDNS-VPN-Lock`) then blocks all outbound traffic on every non-VPN
+  wired/Wi-Fi adapter (`Net.PhysicalAdapterNames`) except those servers, local and multicast
+  ranges, and the Quad9 servers (so the VPN app can look up its server to reconnect). Refreshed on
+  every network change. Turning protection off removes the rule but keeps the learned servers;
+  turning the option off forgets them. Limit: a VPN app switching to a server it hasn't used
+  while this was on can't connect until it's turned off; VPN apps' own kill switches know their
+  servers better.
+- Stop update sharing: `SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization\DODownloadMode=0`
+  (HTTP only, no peering; 99 is for offline PCs and 100 is deprecated in Windows 11).
+- Hidden-network warning Fix it: `netsh wlan set profileparameter name=X nonBroadcast=no`,
+  put back on undo (`priv.hidden|`). Several fixable warnings get one "Fix all" button.
+- Clear network history: deletes `NetworkList\Profiles\{GUID}` for networks not currently
+  connected (names from `Get-NetConnectionProfile`) and their `Signatures\Managed|Unmanaged`
+  entries. Can't be undone; the app asks first. Saved Wi-Fi profiles are untouched.
+- Network tab options (unreleased), all off by default, applied and undone the same way as the Privacy tab:
   - Lock DNS to Quad9: two firewall rules (group "Aegis DNS", names `AegisDNS-Lock-UDP/TCP`)
     block outbound UDP/TCP 53 and 853 to every address except the chosen service's Quad9
     servers (`Privacy.OtherAddresses` works out the ranges), only on the connections Aegis DNS

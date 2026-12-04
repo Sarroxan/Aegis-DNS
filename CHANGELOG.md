@@ -1,15 +1,15 @@
 # Changelog
 
 ## Unreleased
-- New Network tab in Settings, all off until you turn them on:
-  - Lock DNS to Quad9: firewall rules stop apps using any other DNS server (not on VPN connections)
-  - Hide this PC on public Wi-Fi: network discovery and file sharing off on public networks
-  - Block incoming on public Wi-Fi: blocks all incoming connections on public networks
-  - Turn off proxy auto-detect (WPAD)
-  - Don't join open hotspots, including saved ones with no password
-  - Turn off multicast DNS
+- Settings now has four tabs: General, Privacy, Network and Wi-Fi. New options, all off until you turn them on:
+  - Network: Lock DNS to Quad9 (firewall rules stop apps using any other DNS server, not on VPN connections)
+  - Network: Block internet if the VPN drops (learns your VPN's server while it's connected, then blocks everything else on your normal connection)
+  - Network: Turn off proxy auto-detect (WPAD) and Turn off multicast DNS
+  - Network: Clear network history (asks first; can't be undone)
+  - Wi-Fi: Hide this PC on public Wi-Fi, Block incoming on public Wi-Fi, Don't join open hotspots. Random Wi-Fi address moved here
+  - Privacy: Stop update sharing (Windows Update no longer shares files with other PCs)
 - Stop DNS leaks now also turns off old IPv6 tunnels (Teredo, 6to4, ISATAP)
-- The IPv6 privacy warning has a Fix it button
+- The IPv6 privacy and hidden-network warnings have a Fix it button (Fix all when there are several)
 - The DNS cache is cleared when you move between networks
 - Fixed: turning settings off could leave empty registry keys behind in rare cases
 

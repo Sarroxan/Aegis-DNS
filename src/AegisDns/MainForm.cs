@@ -369,11 +369,13 @@ namespace AegisDns
             var shown = warnings.Where(w => configured || w.Title == "A VPN is connected").ToList();
             if (shown.Count == 0) return;
             string msg = string.Join("\n\n———\n\n", shown.Select(w => w.Fix));
-            var fix = shown.FirstOrDefault(w => w.Act != null);
+            var fixes = shown.Where(w => w.Act != null).ToList();
+            Action fixAll = null;
+            if (fixes.Count > 0) fixAll = () => { foreach (var w in fixes) w.Act(); };
             using (var f = new InfoForm(shown.Count == 1 ? shown[0].Title : "Things to check", msg,
-                                        fix == null ? null : fix.ActionText, fix == null ? null : fix.Act))
+                                        fixes.Count == 0 ? null : fixes.Count == 1 ? fixes[0].ActionText : "Fix all", fixAll))
                 f.ShowDialog(this);
-            if (fix != null) RefreshStatus(true);
+            if (fixes.Count > 0) RefreshStatus(true);
         }
 
         // ---------- drawing ----------
@@ -672,7 +674,8 @@ namespace AegisDns
         static string PrivacyState()
         {
             return string.Join(",", Settings.RequireEncryption, Settings.StopLeaks, Settings.BrowserDoh, Settings.RandomWifi, Settings.CountBlocks,
-                              Settings.LockDns, Settings.HidePublic, Settings.BlockInbound, Settings.NoWpad, Settings.NoOpenHotspots, Settings.NoMdns);
+                              Settings.LockDns, Settings.HidePublic, Settings.BlockInbound, Settings.NoWpad, Settings.NoOpenHotspots, Settings.NoMdns,
+                              Settings.VpnLock, Settings.NoUpdateSharing);
         }
 
         void OpenSettings()
@@ -704,7 +707,7 @@ namespace AegisDns
 
     class SettingsForm : Form
     {
-        readonly List<Control> general = new List<Control>(), privacy = new List<Control>(), network = new List<Control>();
+        readonly List<Control> general = new List<Control>(), privacy = new List<Control>(), network = new List<Control>(), wifiTab = new List<Control>();
         List<Control> group;
 
         public SettingsForm(bool win11)
@@ -722,10 +725,10 @@ namespace AegisDns
 
             group = null;
             Add(new Label { Text = "Settings", Font = Theme.F(15f, FontStyle.Bold, "Segoe UI Semibold") }, 24, 18, 300, 34);
-            var tabs = new ChoiceStrip { Options = new[] { "General", "Privacy", "Network" }, Font = Theme.F(9.5f), AccessibleName = "Settings section" };
+            var tabs = new ChoiceStrip { Options = new[] { "General", "Privacy", "Network", "Wi-Fi" }, Font = Theme.F(9.5f), AccessibleName = "Settings section" };
             tabs.Selected = 0;
             Theme.Place(tabs, 24, 64, 412, 44);
-            tabs.Picked += (s, e) => ShowGroup(tabs.Selected == 0 ? general : tabs.Selected == 1 ? privacy : network);
+            tabs.Picked += (s, e) => ShowGroup(new[] { general, privacy, network, wifiTab }[tabs.Selected]);
             Controls.Add(tabs);
 
             // ---------- General ----------
@@ -782,11 +785,11 @@ namespace AegisDns
                 browsers);
             browsers.CheckedChanged += (s, e) => Settings.BrowserDoh = browsers.Checked;
 
-            var wifi = new ToggleSwitch { Checked = Settings.RandomWifi, AccessibleName = "Random Wi-Fi address" };
-            Row(388, "Random Wi-Fi address",
-                "A different hardware address for each Wi-Fi network, so networks can’t recognise your PC. If Windows can’t do it, Aegis DNS uses the Wi-Fi driver.",
-                wifi);
-            wifi.CheckedChanged += (s, e) => Settings.RandomWifi = wifi.Checked;
+            var sharing = new ToggleSwitch { Checked = Settings.NoUpdateSharing, AccessibleName = "Stop update sharing" };
+            Row(388, "Stop update sharing",
+                "Stops Windows sharing update files with other PCs, which shows them your IP address. Updates still come from Microsoft.",
+                sharing);
+            sharing.CheckedChanged += (s, e) => Settings.NoUpdateSharing = sharing.Checked;
 
             var count = new ToggleSwitch { Checked = Settings.CountBlocks, AccessibleName = "Count blocked sites" };
             Row(476, "Count blocked sites",
@@ -813,16 +816,32 @@ namespace AegisDns
             group = network;
             NetRow(124, "Lock DNS to Quad9", "Blocks apps from using any other DNS server. Turn off if a hotel or work network won’t load.",
                 Settings.LockDns, v => Settings.LockDns = v);
-            NetRow(206, "Hide this PC on public Wi-Fi", "No network discovery or file sharing on public networks. Home networks aren’t changed.",
-                Settings.HidePublic, v => Settings.HidePublic = v);
-            NetRow(288, "Block incoming on public Wi-Fi", "Blocks all incoming connections on public networks. Some games and file-sharing apps may stop working.",
-                Settings.BlockInbound, v => Settings.BlockInbound = v);
-            NetRow(370, "Turn off proxy auto-detect", "Stops Windows looking for a proxy (WPAD), which attackers can fake on public Wi-Fi.",
+            NetRow(206, "Block internet if the VPN drops", "If your VPN disconnects, the internet stops until it’s back. Connect your VPN once while this is on.",
+                Settings.VpnLock, v => Settings.VpnLock = v);
+            NetRow(288, "Turn off proxy auto-detect", "Stops Windows looking for a proxy (WPAD), which attackers can fake on public Wi-Fi.",
                 Settings.NoWpad, v => Settings.NoWpad = v);
-            NetRow(452, "Don’t join open hotspots", "Windows won’t connect to Wi-Fi with no password by itself, including ones you’ve used before.",
-                Settings.NoOpenHotspots, v => Settings.NoOpenHotspots = v);
-            NetRow(534, "Turn off multicast DNS", "Stops your PC announcing itself to nearby devices. Casting and finding some printers may stop working.",
+            NetRow(370, "Turn off multicast DNS", "Stops your PC announcing itself to nearby devices. Casting and finding some printers may stop working.",
                 Settings.NoMdns, v => Settings.NoMdns = v);
+            var history = new TextLink { Text = "Clear network history…", Font = Theme.F(9.5f) };
+            Theme.Place(history, 22, 456, 300, 26);
+            history.Click += (s, e) => ClearHistory();
+            Put(history);
+            Add(new Label { Text = "Removes Windows’ list of every network you’ve joined, with dates. Saved Wi-Fi passwords are kept.", Font = Theme.F(9f), Tag = "muted" }, 24, 484, 412, 40);
+            Add(new Label { Text = "These only apply while protection is on. Turning protection off puts everything back as it was.", Font = Theme.F(9f), Tag = "muted" }, 24, 616, 412, 40);
+
+            // ---------- Wi-Fi ----------
+            group = wifiTab;
+            var wifi = new ToggleSwitch { Checked = Settings.RandomWifi, AccessibleName = "Random Wi-Fi address" };
+            Row(124, "Random Wi-Fi address",
+                "A different hardware address for each Wi-Fi network, so networks can’t recognise your PC. If Windows can’t do it, Aegis DNS uses the Wi-Fi driver.",
+                wifi);
+            wifi.CheckedChanged += (s, e) => Settings.RandomWifi = wifi.Checked;
+            NetRow(212, "Hide this PC on public Wi-Fi", "No network discovery or file sharing on public networks. Home networks aren’t changed.",
+                Settings.HidePublic, v => Settings.HidePublic = v);
+            NetRow(294, "Block incoming on public Wi-Fi", "Blocks all incoming connections on public networks. Some games and file-sharing apps may stop working.",
+                Settings.BlockInbound, v => Settings.BlockInbound = v);
+            NetRow(376, "Don’t join open hotspots", "Windows won’t connect to Wi-Fi with no password by itself, including ones you’ve used before.",
+                Settings.NoOpenHotspots, v => Settings.NoOpenHotspots = v);
             Add(new Label { Text = "These only apply while protection is on. Turning protection off puts everything back as it was.", Font = Theme.F(9f), Tag = "muted" }, 24, 616, 412, 40);
 
             // ---------- bottom ----------
@@ -841,6 +860,7 @@ namespace AegisDns
             foreach (var c in general) c.Visible = show == general;
             foreach (var c in privacy) c.Visible = show == privacy;
             foreach (var c in network) c.Visible = show == network;
+            foreach (var c in wifiTab) c.Visible = show == wifiTab;
             ResumeLayout();
         }
 
@@ -848,6 +868,24 @@ namespace AegisDns
         {
             Controls.Add(c);
             if (group != null) group.Add(c);
+        }
+
+        void ClearHistory()
+        {
+            using (var ask = new InfoForm("Clear network history?",
+                "Windows keeps a list of every network you’ve joined, with their names and the dates you first and last connected. " +
+                "This removes it, except for the networks you’re on now.\n\nSaved Wi-Fi passwords are kept. Windows may ask again whether a network is public or private the next time you join it.\n\nThis can’t be undone.",
+                "Clear history", () =>
+                {
+                    int n = Privacy.ClearNetworkHistory();
+                    BeginInvoke(new Action(() =>
+                    {
+                        using (var done = new InfoForm("Network history cleared",
+                            n == 0 ? "There was nothing to remove." : "Removed " + n + (n == 1 ? " network" : " networks") + " from Windows’ history. It fully takes effect after a restart."))
+                            done.ShowDialog(this);
+                    }));
+                }))
+                ask.ShowDialog(this);
         }
 
         void NetRow(int y, string title, string desc, bool on, Action<bool> set)
