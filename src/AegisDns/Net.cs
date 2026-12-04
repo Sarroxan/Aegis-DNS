@@ -92,6 +92,13 @@ namespace AegisDns
         public static bool BrowserDoh { get { return Bool("browser_doh", false); } set { SetBool("browser_doh", value); } }
         public static bool RandomWifi { get { return Bool("random_wifi", false); } set { SetBool("random_wifi", value); } }
         public static bool CountBlocks { get { return Bool("count_blocks", false); } set { SetBool("count_blocks", value); } }
+        // Network tab
+        public static bool LockDns { get { return Bool("lock_dns", false); } set { SetBool("lock_dns", value); } }
+        public static bool HidePublic { get { return Bool("hide_public", false); } set { SetBool("hide_public", value); } }
+        public static bool BlockInbound { get { return Bool("block_inbound_public", false); } set { SetBool("block_inbound_public", value); } }
+        public static bool NoWpad { get { return Bool("no_wpad", false); } set { SetBool("no_wpad", value); } }
+        public static bool NoOpenHotspots { get { return Bool("no_open_hotspots", false); } set { SetBool("no_open_hotspots", value); } }
+        public static bool NoMdns { get { return Bool("no_mdns", false); } set { SetBool("no_mdns", value); } }
         public static Service Svc { get { return Service.Get(Get("service", "standard")); } set { Set("service", value.Key); } }
     }
 
@@ -314,7 +321,7 @@ namespace AegisDns
 
         // ---------- browsers that skip Windows DNS ----------
 
-        public class Warning { public string Title, Fix; }
+        public class Warning { public string Title, Fix, ActionText; public Action Act; }
 
         // Everything worth flagging once Quad9 is on
         public static List<Warning> Warnings()
@@ -337,8 +344,7 @@ namespace AegisDns
             try
             {
                 Directory.CreateDirectory(dir);
-                Run(Sys("netsh.exe"), "wlan export profile folder=\"" + dir + "\"", false);
-                var names = HiddenNetworks(Directory.GetFiles(dir, "*.xml").Select(f => File.ReadAllText(f)));
+                var names = HiddenNetworks(WlanProfiles());
                 if (names.Count > 0)
                     hiddenCache = new Warning
                     {
@@ -353,6 +359,35 @@ namespace AegisDns
             catch { }
             finally { try { Directory.Delete(dir, true); } catch { } }
             return hiddenCache;
+        }
+
+        // Saved Wi-Fi profiles as XML (no passwords), or an empty list
+        public static List<string> WlanProfiles()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "aegis-dns-wlan-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(dir);
+                Run(Sys("netsh.exe"), "wlan export profile folder=\"" + dir + "\"", false);
+                return Directory.GetFiles(dir, "*.xml").Select(f => File.ReadAllText(f)).ToList();
+            }
+            catch { return new List<string>(); }
+            finally { try { Directory.Delete(dir, true); } catch { } }
+        }
+
+        // Saved networks with no password that Windows joins by itself
+        public static List<string> OpenAutoNetworks(IEnumerable<string> profileXml)
+        {
+            var list = new List<string>();
+            foreach (var xml in profileXml)
+            {
+                if (!Regex.IsMatch(xml, @"<authentication>\s*open\s*</authentication>", RegexOptions.IgnoreCase)) continue;
+                if (!Regex.IsMatch(xml, @"<encryption>\s*none\s*</encryption>", RegexOptions.IgnoreCase)) continue;
+                if (!Regex.IsMatch(xml, @"<connectionMode>\s*auto\s*</connectionMode>", RegexOptions.IgnoreCase)) continue;
+                var m = Regex.Match(xml, @"<name>([^<]*)</name>");
+                if (m.Success) list.Add(System.Net.WebUtility.HtmlDecode(m.Groups[1].Value));
+            }
+            return list.Distinct().ToList();
         }
 
         public static List<string> HiddenNetworks(IEnumerable<string> profileXml)
@@ -401,7 +436,9 @@ namespace AegisDns
                 {
                     Title = "IPv6 privacy addresses are off",
                     Fix = "Your PC uses the same IPv6 address everywhere, which makes it easier to track. Windows normally changes it regularly, but something has turned this off.\n\n" +
-                          "To turn it back on, open Command Prompt as administrator and run:\nnetsh interface ipv6 set privacy state=enabled\n\nThen restart your PC."
+                          "Click “Fix it” to turn it back on. It's put back as it was when you turn protection off.",
+                    ActionText = "Fix it",
+                    Act = Privacy.FixIpv6Privacy
                 };
             }
             catch { return null; }
@@ -538,8 +575,16 @@ namespace AegisDns
                     Put(NetBt + a.Id, "NetbiosOptions", 2, RegistryValueKind.DWord);          // NetBIOS off
                     NetbiosNow(a.Id, 2);
                 }
+                TunnelsOff();
             }
             else UndoLeaks();
+
+            if (Settings.NoMdns) Put(Mdns, "EnableMDNS", 0, RegistryValueKind.DWord); else Undo(Mdns, "EnableMDNS");
+            if (Settings.NoWpad) WpadOff(); else UndoWpad();
+            if (Settings.NoOpenHotspots) OpenHotspotsOff(); else UndoOpenHotspots();
+            if (Settings.LockDns) LockDnsOn(adapters, s); else UndoLockDns();
+            if (Settings.HidePublic) HidePublicOn(); else UndoHidePublic();
+            if (Settings.BlockInbound) BlockInboundOn(); else UndoBlockInbound();
 
             if (Settings.BrowserDoh)
             {
@@ -560,6 +605,7 @@ namespace AegisDns
             if (Settings.CountBlocks) Blocks.Start();
             else { Blocks.Stop(); Blocks.Reset(); }
 
+            TidyKeys();
             Settings.Save();
             return note;
         }
@@ -571,7 +617,15 @@ namespace AegisDns
                 UndoLeaks();
                 UndoBrowsers();
                 UndoWifi();
+                Undo(Mdns, "EnableMDNS");
+                UndoWpad();
+                UndoOpenHotspots();
+                UndoLockDns();
+                UndoHidePublic();
+                UndoBlockInbound();
+                UndoIpv6Privacy();
                 Blocks.Stop();  // keeps the count, so it carries on next time
+                TidyKeys();
                 Settings.Save();
             }
         }
@@ -581,9 +635,9 @@ namespace AegisDns
         {
             lock (Gate)
             {
-                if (!Settings.RandomWifi || !Settings.WantProtected) return;
-                WifiOn();
-                Settings.Save();
+                if (!Settings.WantProtected) return;
+                Net.FlushCache();  // so the next network can't see what was looked up on the last one
+                if (Settings.RandomWifi) { WifiOn(); Settings.Save(); }
             }
         }
 
@@ -591,6 +645,7 @@ namespace AegisDns
         {
             Undo(DnsPolicy, "EnableMulticast");
             Undo(DnsPolicy, "DisableSmartNameResolution");
+            UndoTunnels();
             foreach (var k in Settings.KeysStarting(Reg + NetBt))
             {
                 string path = k.Substring(Reg.Length).Split('|')[0];
@@ -615,6 +670,16 @@ namespace AegisDns
         }
 
         // ---------- registry values, saved before changing ----------
+        // Paths are under HKLM, or under the current user when they start with "HKCU\".
+
+        static RegistryKey Root(string path, out string sub)
+        {
+            if (path.StartsWith(@"HKCU\", StringComparison.Ordinal)) { sub = path.Substring(5); return Registry.CurrentUser; }
+            sub = path; return Hklm;
+        }
+        static RegistryKey OpenKey(string path, bool write = false) { string sub; return Root(path, out sub).OpenSubKey(sub, write); }
+        static RegistryKey CreateKey(string path) { string sub; return Root(path, out sub).CreateSubKey(sub); }
+        static void DeleteKey(string path) { string sub; Root(path, out sub).DeleteSubKey(sub, false); }
 
         static string Key(string path, string name) { return Reg + path + "|" + name; }
 
@@ -623,7 +688,7 @@ namespace AegisDns
             string k = Key(path, name);
             if (Settings.Get(k, null) != null) return;
             string saved = "none";
-            using (var key = Hklm.OpenSubKey(path))
+            using (var key = OpenKey(path))
             {
                 if (key == null) MarkNewKeys(path);
                 else
@@ -634,6 +699,7 @@ namespace AegisDns
                         var kind = key.GetValueKind(name);
                         if (kind == RegistryValueKind.DWord) saved = "dword:" + ((int)v).ToString(CultureInfo.InvariantCulture);
                         else if (kind == RegistryValueKind.String) saved = "sz:" + v;
+                        else if (kind == RegistryValueKind.Binary) saved = "bin:" + BitConverter.ToString((byte[])v).Replace("-", "");
                         else saved = "keep";  // a type we don't expect: leave it alone
                     }
                 }
@@ -646,7 +712,7 @@ namespace AegisDns
         {
             for (string p = path; p.LastIndexOf('\\') > 0; p = p.Substring(0, p.LastIndexOf('\\')))
             {
-                using (var key = Hklm.OpenSubKey(p)) if (key != null) break;
+                using (var key = OpenKey(p)) if (key != null) break;
                 if (Settings.Get(NewKey + p, null) == null) Settings.Set(NewKey + p, "1");
             }
         }
@@ -655,7 +721,7 @@ namespace AegisDns
         {
             Remember(path, name);
             if (Settings.Get(Key(path, name), "") == "keep") return;
-            using (var key = Hklm.CreateSubKey(path)) key.SetValue(name, value, kind);
+            using (var key = CreateKey(path)) key.SetValue(name, value, kind);
         }
 
         static void Undo(string path, string name)
@@ -665,19 +731,47 @@ namespace AegisDns
             if (s == null) return;
             try
             {
-                using (var key = Hklm.OpenSubKey(path, true))
+                using (var key = OpenKey(path, true))
                 {
                     if (key != null)
                     {
                         if (s == "none") key.DeleteValue(name, false);
                         else if (s.StartsWith("dword:")) key.SetValue(name, int.Parse(s.Substring(6), CultureInfo.InvariantCulture), RegistryValueKind.DWord);
                         else if (s.StartsWith("sz:")) key.SetValue(name, s.Substring(3), RegistryValueKind.String);
+                        else if (s.StartsWith("bin:")) key.SetValue(name, FromHex(s.Substring(4)), RegistryValueKind.Binary);
                     }
                 }
             }
             catch { return; }  // keep the backup so it can be tried again
             Settings.Remove(k);
             RemoveIfEmpty(path);
+        }
+
+        // Removes keys Aegis DNS created once nothing it changed is left inside them, deepest first.
+        // A key someone else has since put things in is kept, and just forgotten.
+        static void TidyKeys()
+        {
+            foreach (var mark in Settings.KeysStarting(NewKey).OrderByDescending(x => x.Length))
+            {
+                string path = mark.Substring(NewKey.Length);
+                if (Settings.KeysStarting(Reg + path + "|").Count > 0 || Settings.KeysStarting(Reg + path + "\\").Count > 0) continue;
+                try
+                {
+                    using (var key = OpenKey(path))
+                    {
+                        if (key != null && key.ValueCount == 0 && key.SubKeyCount == 0) { key.Close(); DeleteKey(path); }
+                    }
+                }
+                catch { continue; }
+                Settings.Remove(mark);
+            }
+        }
+
+        static byte[] FromHex(string h)
+        {
+            var b = new byte[h.Length / 2];
+            for (int i = 0; i < b.Length; i++) b[i] = byte.Parse(h.Substring(i * 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            return b;
         }
 
         static void RemoveIfEmpty(string path)
@@ -687,9 +781,9 @@ namespace AegisDns
                 if (Settings.KeysStarting(Reg + path + "|").Count > 0) return;
                 try
                 {
-                    using (var key = Hklm.OpenSubKey(path))
-                        if (key != null && (key.ValueCount > 0 || key.SubKeyCount > 0)) { Settings.Remove(NewKey + path); return; }
-                    Hklm.DeleteSubKey(path, false);
+                    using (var key = OpenKey(path))
+                        if (key != null && (key.ValueCount > 0 || key.SubKeyCount > 0)) return;  // still in use: TidyKeys checks again later
+                    DeleteKey(path);
                 }
                 catch { return; }
                 Settings.Remove(NewKey + path);
@@ -697,6 +791,204 @@ namespace AegisDns
                 if (i <= 0) return;
                 path = path.Substring(0, i);
             }
+        }
+
+        // ---------- Network tab ----------
+
+        const string Mdns = @"SYSTEM\CurrentControlSet\Services\Dnscache\Parameters";
+        const string V6Transition = @"SOFTWARE\Policies\Microsoft\Windows\TCPIP\v6Transition";
+        const string WinHttp = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\WinHttp";
+        const string UserConnections = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Connections";
+        const string WifiSense = @"SOFTWARE\Microsoft\WcmSvc\wifinetworkmanager\config";
+        const string FwGroup = "Aegis DNS";
+        const string OpenAuto = "priv.openauto|", FwOff = "priv.fwoff|", FwProfile = "priv.fwprof|";
+
+        // Old IPv6 tunnels (Teredo, 6to4, ISATAP) can send traffic around DNS and VPN settings
+        static void TunnelsOff()
+        {
+            foreach (var n in new[] { "Teredo_State", "6to4_State", "ISATAP_State" }) Put(V6Transition, n, "Disabled", RegistryValueKind.String);
+        }
+        static void UndoTunnels()
+        {
+            foreach (var n in new[] { "Teredo_State", "6to4_State", "ISATAP_State" }) Undo(V6Transition, n);
+        }
+
+        // Automatic proxy discovery (WPAD), for Windows and for the "Automatically detect settings" switch
+        static void WpadOff()
+        {
+            Put(WinHttp, "DisableWpad", 1, RegistryValueKind.DWord);
+            try
+            {
+                byte[] b;
+                using (var k = OpenKey(UserConnections)) b = k == null ? null : k.GetValue("DefaultConnectionSettings") as byte[];
+                if (b != null && b.Length > 8 && (b[8] & 0x08) != 0)
+                {
+                    var nb = (byte[])b.Clone();
+                    nb[8] = (byte)(nb[8] & ~0x08);
+                    nb[4] = (byte)(nb[4] + 1);  // Windows' change counter
+                    Put(UserConnections, "DefaultConnectionSettings", nb, RegistryValueKind.Binary);
+                }
+            }
+            catch { }
+        }
+        static void UndoWpad()
+        {
+            Undo(WinHttp, "DisableWpad");
+            Undo(UserConnections, "DefaultConnectionSettings");
+        }
+
+        // Stops Windows joining open hotspots by itself, including saved ones with no password
+        static void OpenHotspotsOff()
+        {
+            Put(WifiSense, "AutoConnectAllowedOEM", 0, RegistryValueKind.DWord);
+            foreach (var name in Net.OpenAutoNetworks(Net.WlanProfiles()))
+            {
+                if (name.IndexOf('"') >= 0 || Settings.Get(OpenAuto + name, null) != null) continue;
+                Net.Run(Path.Combine(Environment.SystemDirectory, "netsh.exe"), "wlan set profileparameter name=\"" + name + "\" connectionmode=manual", false);
+                Settings.Set(OpenAuto + name, "auto");
+            }
+        }
+        static void UndoOpenHotspots()
+        {
+            Undo(WifiSense, "AutoConnectAllowedOEM");
+            foreach (var k in Settings.KeysStarting(OpenAuto))
+            {
+                try { Net.Run(Path.Combine(Environment.SystemDirectory, "netsh.exe"), "wlan set profileparameter name=\"" + k.Substring(OpenAuto.Length) + "\" connectionmode=auto", false); } catch { }
+                Settings.Remove(k);
+            }
+        }
+
+        // Windows Firewall rules that block plain DNS (53) and DNS over TLS (853) to anything but Quad9,
+        // only on the connections Aegis DNS set, so a VPN's own DNS isn't affected
+        static void LockDnsOn(List<Adapter> adapters, Service s)
+        {
+            UndoLockDns();
+            var aliases = adapters.Where(a => !a.IsVpn).Select(a => "'" + a.Name.Replace("'", "''") + "'").ToList();
+            if (aliases.Count == 0) return;
+            string remote = string.Join(",", OtherAddresses(s).Select(r => "'" + r + "'"));
+            string common = " -Group '" + FwGroup + "' -Direction Outbound -Action Block -RemotePort 53,853 -RemoteAddress " + remote +
+                            " -InterfaceAlias " + string.Join(",", aliases) + " | Out-Null;";
+            Net.PowerShell(
+                "New-NetFirewallRule -Name 'AegisDNS-Lock-UDP' -DisplayName 'Aegis DNS: only Quad9 for DNS (UDP)' -Protocol UDP" + common +
+                "New-NetFirewallRule -Name 'AegisDNS-Lock-TCP' -DisplayName 'Aegis DNS: only Quad9 for DNS (TCP)' -Protocol TCP" + common);
+            Settings.Set("priv.fwlock", "1");
+        }
+        static void UndoLockDns()
+        {
+            if (Settings.Get("priv.fwlock", null) == null) return;
+            Net.PowerShell("Remove-NetFirewallRule -Group '" + FwGroup + "' -ErrorAction SilentlyContinue");
+            Settings.Remove("priv.fwlock");
+        }
+
+        // Every address except the Quad9 servers in use, as firewall ranges
+        public static List<string> OtherAddresses(Service s)
+        {
+            var list = new List<string>();
+            foreach (var fam in new[] { s.V4, s.V6 })
+            {
+                var ips = fam.Select(x => IPAddress.Parse(x).GetAddressBytes()).OrderBy(b => b, ByteOrder.Instance).ToList();
+                int len = ips[0].Length;
+                byte[] from = new byte[len];
+                bool more = true;
+                foreach (var ip in ips)
+                {
+                    if (ByteOrder.Instance.Compare(from, ip) < 0) list.Add(new IPAddress(from) + "-" + new IPAddress(Step(ip, -1)));
+                    if (ip.All(x => x == 0xFF)) { more = false; break; }
+                    from = Step(ip, 1);
+                }
+                if (more) list.Add(new IPAddress(from) + "-" + new IPAddress(Enumerable.Repeat((byte)0xFF, len).ToArray()));
+            }
+            return list;
+        }
+        static byte[] Step(byte[] ip, int d)
+        {
+            var b = (byte[])ip.Clone();
+            for (int i = b.Length - 1; i >= 0; i--)
+            {
+                int v = b[i] + d;
+                b[i] = (byte)(v & 0xFF);
+                if (v >= 0 && v <= 0xFF) break;
+            }
+            return b;
+        }
+        class ByteOrder : IComparer<byte[]>
+        {
+            public static readonly ByteOrder Instance = new ByteOrder();
+            public int Compare(byte[] a, byte[] b)
+            {
+                for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return a[i].CompareTo(b[i]);
+                return 0;
+            }
+        }
+
+        // Network discovery and file and printer sharing off for Public networks only
+        // (the firewall rule groups are named by resource IDs, so this works in any language)
+        static void HidePublicOn()
+        {
+            string o = Net.PowerShell(
+                "Get-NetFirewallRule -Group '@FirewallAPI.dll,-32752','@FirewallAPI.dll,-28502' -ErrorAction SilentlyContinue | " +
+                "Where-Object { $_.Enabled -eq 'True' -and ($_.Profile -band 4) } | ForEach-Object { $_.Name + '|' + [int]$_.Profile }");
+            var cmds = new List<string>();
+            foreach (var line in o.Split('\n'))
+            {
+                var p = line.Trim().Split('|');
+                int prof;
+                if (p.Length != 2 || p[0].Length == 0 || p[0].IndexOf('\'') >= 0 || !int.TryParse(p[1], out prof)) continue;
+                if (prof == 0 || prof == 4 || (prof & 2) == 0)
+                {
+                    // Public only (or Public and Domain): turn the rule off
+                    cmds.Add("Disable-NetFirewallRule -Name '" + p[0] + "'");
+                    Settings.Set(FwOff + p[0], "1");
+                }
+                else
+                {
+                    // Shared with Private: take Public out of the rule, keep the rest
+                    cmds.Add("Set-NetFirewallRule -Name '" + p[0] + "' -Profile " + (prof & ~4));
+                    Settings.Set(FwProfile + p[0], prof.ToString(CultureInfo.InvariantCulture));
+                }
+            }
+            if (cmds.Count > 0) Net.PowerShell(string.Join(";", cmds));
+        }
+        static void UndoHidePublic()
+        {
+            var cmds = new List<string>();
+            foreach (var k in Settings.KeysStarting(FwOff)) { cmds.Add("Enable-NetFirewallRule -Name '" + k.Substring(FwOff.Length) + "'"); Settings.Remove(k); }
+            foreach (var k in Settings.KeysStarting(FwProfile)) { cmds.Add("Set-NetFirewallRule -Name '" + k.Substring(FwProfile.Length) + "' -Profile " + Settings.Get(k, "7")); Settings.Remove(k); }
+            if (cmds.Count > 0) Net.PowerShell(string.Join(";", cmds));
+        }
+
+        // "Block all incoming connections" on Public networks
+        static void BlockInboundOn()
+        {
+            if (Settings.Get("priv.pubinbound", null) != null) return;
+            string o = Net.PowerShell("(Get-NetFirewallProfile -Name Public).AllowInboundRules").Trim();
+            if (o != "True" && o != "False" && o != "NotConfigured") return;  // can't read it, so don't change it
+            Settings.Set("priv.pubinbound", o);
+            Net.PowerShell("Set-NetFirewallProfile -Name Public -AllowInboundRules False");
+        }
+        static void UndoBlockInbound()
+        {
+            string o = Settings.Get("priv.pubinbound", null);
+            if (o == null) return;
+            Net.PowerShell("Set-NetFirewallProfile -Name Public -AllowInboundRules " + o);
+            Settings.Remove("priv.pubinbound");
+        }
+
+        // IPv6 privacy addresses back on (from the warning's "Fix it" button)
+        public static void FixIpv6Privacy()
+        {
+            lock (Gate)
+            {
+                if (Settings.Get("priv.ipv6priv", null) == null) Settings.Set("priv.ipv6priv", "disabled");
+                Net.Run(Path.Combine(Environment.SystemDirectory, "netsh.exe"), "interface ipv6 set privacy state=enabled", false);
+                Settings.Save();
+            }
+        }
+        static void UndoIpv6Privacy()
+        {
+            if (Settings.Get("priv.ipv6priv", null) == null) return;
+            try { Net.Run(Path.Combine(Environment.SystemDirectory, "netsh.exe"), "interface ipv6 set privacy state=disabled", false); } catch { }
+            Settings.Remove("priv.ipv6priv");
         }
 
         // ---------- random Wi-Fi hardware addresses ----------

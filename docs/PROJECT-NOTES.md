@@ -112,6 +112,33 @@ From it we made, in order:
     counting and protected; clicking it lists recent blocks. Limits: browsers with their own
     DoH bypass the Windows log, and blocks while the app isn't running can be missed if the log
     wraps. The live check against Quad9 couldn't be run in the sandbox (no network to Quad9).
+- Network tab (unreleased), all off by default, applied and undone the same way as the Privacy tab:
+  - Lock DNS to Quad9: two firewall rules (group "Aegis DNS", names `AegisDNS-Lock-UDP/TCP`)
+    block outbound UDP/TCP 53 and 853 to every address except the chosen service's Quad9
+    servers (`Privacy.OtherAddresses` works out the ranges), only on the connections Aegis DNS
+    set (`-InterfaceAlias`), so VPN tunnels keep their own DNS. Recreated on every apply.
+  - Hide this PC on public Wi-Fi: the built-in Network Discovery (`@FirewallAPI.dll,-32752`) and
+    File and Printer Sharing (`@FirewallAPI.dll,-28502`) rules that are enabled for Public are
+    turned off (`priv.fwoff|`), or Public is taken out of rules shared with Private
+    (`priv.fwprof|` = original profile). Rules for Domain+Public are turned off for both.
+  - Block incoming on public Wi-Fi: `Set-NetFirewallProfile -Name Public -AllowInboundRules False`,
+    original saved as `priv.pubinbound`.
+  - Turn off proxy auto-detect: `HKLM\...\Internet Settings\WinHttp\DisableWpad=1` (Microsoft,
+    Windows 10 1809+) and the user's "Automatically detect settings" bit (0x08 in byte 8 of
+    `HKCU\...\Internet Settings\Connections\DefaultConnectionSettings`, counter in byte 4).
+    Registry helpers accept `HKCU\` paths; binary values are saved as `bin:HEX`.
+  - Don't join open hotspots: `HKLM\SOFTWARE\Microsoft\WcmSvc\wifinetworkmanager\config\AutoConnectAllowedOEM=0`
+    (Wi-Fi Sense policy), and saved profiles with open authentication, no encryption and
+    connectionMode auto are set to manual with `netsh wlan set profileparameter` (`priv.openauto|`).
+  - Turn off multicast DNS: `Dnscache\Parameters\EnableMDNS=0`.
+- Stop DNS leaks also sets `SOFTWARE\Policies\Microsoft\Windows\TCPIP\v6Transition`
+  `Teredo_State`, `6to4_State`, `ISATAP_State` = "Disabled" (applies after a restart).
+- IPv6 privacy warning has a Fix it button (`Warning.Act`, `InfoForm` action button):
+  `netsh interface ipv6 set privacy state=enabled`, put back to disabled on undo (`priv.ipv6priv`).
+- The DNS cache is flushed on every network change while protected (`Privacy.OnNetworkChanged`).
+- `TidyKeys()` removes registry keys Aegis DNS created once nothing it changed is left in
+  them, deepest first (fixes stray empty keys when two settings shared a new parent key).
+  Mono tests: apply/change/undo, firewall ranges, open networks, HKCU binary round trip.
 - Warnings (shown while protected): hidden-network Wi-Fi profiles (`netsh wlan export profile`
   without keys, look for `<nonBroadcast>true`, cached 10 minutes) and a PC name containing the
   user's name (`Environment.MachineName` vs `Environment.UserName`). Both only advise.
@@ -161,6 +188,9 @@ From it we made, in order:
   protected" and restart, turn off and check the internet still works.
 - The Privacy tab hasn't been tried on Windows. Check each option turns on and is undone
   when protection is turned off (registry values, browsers showing the Quad9 setting, Wi-Fi).
+- The Network tab hasn't been tried on Windows. Check with `Get-NetFirewallRule -Group 'Aegis DNS'`,
+  `nslookup example.com 8.8.8.8` (should time out with Lock DNS on), `Get-NetFirewallProfile -Name Public`,
+  and that turning protection off removes the rules and puts everything back.
 - Count blocked sites hasn't been tried on Windows. Test: turn it on, visit
   isitblocked.org (Quad9's test domain, blocked on purpose), wait a few minutes or reopen the
   window, and the Blocked tile should go up by one.

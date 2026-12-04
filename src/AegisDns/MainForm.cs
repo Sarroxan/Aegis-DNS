@@ -369,7 +369,11 @@ namespace AegisDns
             var shown = warnings.Where(w => configured || w.Title == "A VPN is connected").ToList();
             if (shown.Count == 0) return;
             string msg = string.Join("\n\n———\n\n", shown.Select(w => w.Fix));
-            using (var f = new InfoForm(shown.Count == 1 ? shown[0].Title : "Things to check", msg)) f.ShowDialog(this);
+            var fix = shown.FirstOrDefault(w => w.Act != null);
+            using (var f = new InfoForm(shown.Count == 1 ? shown[0].Title : "Things to check", msg,
+                                        fix == null ? null : fix.ActionText, fix == null ? null : fix.Act))
+                f.ShowDialog(this);
+            if (fix != null) RefreshStatus(true);
         }
 
         // ---------- drawing ----------
@@ -667,7 +671,8 @@ namespace AegisDns
 
         static string PrivacyState()
         {
-            return string.Join(",", Settings.RequireEncryption, Settings.StopLeaks, Settings.BrowserDoh, Settings.RandomWifi, Settings.CountBlocks);
+            return string.Join(",", Settings.RequireEncryption, Settings.StopLeaks, Settings.BrowserDoh, Settings.RandomWifi, Settings.CountBlocks,
+                              Settings.LockDns, Settings.HidePublic, Settings.BlockInbound, Settings.NoWpad, Settings.NoOpenHotspots, Settings.NoMdns);
         }
 
         void OpenSettings()
@@ -699,7 +704,7 @@ namespace AegisDns
 
     class SettingsForm : Form
     {
-        readonly List<Control> general = new List<Control>(), privacy = new List<Control>();
+        readonly List<Control> general = new List<Control>(), privacy = new List<Control>(), network = new List<Control>();
         List<Control> group;
 
         public SettingsForm(bool win11)
@@ -717,10 +722,10 @@ namespace AegisDns
 
             group = null;
             Add(new Label { Text = "Settings", Font = Theme.F(15f, FontStyle.Bold, "Segoe UI Semibold") }, 24, 18, 300, 34);
-            var tabs = new ChoiceStrip { Options = new[] { "General", "Privacy" }, Font = Theme.F(9.5f), AccessibleName = "Settings section" };
+            var tabs = new ChoiceStrip { Options = new[] { "General", "Privacy", "Network" }, Font = Theme.F(9.5f), AccessibleName = "Settings section" };
             tabs.Selected = 0;
             Theme.Place(tabs, 24, 64, 412, 44);
-            tabs.Picked += (s, e) => ShowGroup(tabs.Selected == 0 ? general : privacy);
+            tabs.Picked += (s, e) => ShowGroup(tabs.Selected == 0 ? general : tabs.Selected == 1 ? privacy : network);
             Controls.Add(tabs);
 
             // ---------- General ----------
@@ -804,6 +809,22 @@ namespace AegisDns
 
             Add(new Label { Text = "These only apply while protection is on. Turning protection off puts everything back as it was.", Font = Theme.F(9f), Tag = "muted" }, 24, 602, 412, 44);
 
+            // ---------- Network ----------
+            group = network;
+            NetRow(124, "Lock DNS to Quad9", "Blocks apps from using any other DNS server. Turn off if a hotel or work network won’t load.",
+                Settings.LockDns, v => Settings.LockDns = v);
+            NetRow(206, "Hide this PC on public Wi-Fi", "No network discovery or file sharing on public networks. Home networks aren’t changed.",
+                Settings.HidePublic, v => Settings.HidePublic = v);
+            NetRow(288, "Block incoming on public Wi-Fi", "Blocks all incoming connections on public networks. Some games and file-sharing apps may stop working.",
+                Settings.BlockInbound, v => Settings.BlockInbound = v);
+            NetRow(370, "Turn off proxy auto-detect", "Stops Windows looking for a proxy (WPAD), which attackers can fake on public Wi-Fi.",
+                Settings.NoWpad, v => Settings.NoWpad = v);
+            NetRow(452, "Don’t join open hotspots", "Windows won’t connect to Wi-Fi with no password by itself, including ones you’ve used before.",
+                Settings.NoOpenHotspots, v => Settings.NoOpenHotspots = v);
+            NetRow(534, "Turn off multicast DNS", "Stops your PC announcing itself to nearby devices. Casting and finding some printers may stop working.",
+                Settings.NoMdns, v => Settings.NoMdns = v);
+            Add(new Label { Text = "These only apply while protection is on. Turning protection off puts everything back as it was.", Font = Theme.F(9f), Tag = "muted" }, 24, 616, 412, 40);
+
             // ---------- bottom ----------
             group = null;
             var done = new PillButton { Text = "Done", Font = Theme.F(10.5f, FontStyle.Bold) };
@@ -819,6 +840,7 @@ namespace AegisDns
             SuspendLayout();
             foreach (var c in general) c.Visible = show == general;
             foreach (var c in privacy) c.Visible = show == privacy;
+            foreach (var c in network) c.Visible = show == network;
             ResumeLayout();
         }
 
@@ -826,6 +848,16 @@ namespace AegisDns
         {
             Controls.Add(c);
             if (group != null) group.Add(c);
+        }
+
+        void NetRow(int y, string title, string desc, bool on, Action<bool> set)
+        {
+            var sw = new ToggleSwitch { Checked = on, AccessibleName = title };
+            Add(new Label { Text = title, Font = Theme.F(10.5f, FontStyle.Bold) }, 24, y, 320, 24);
+            Add(new Label { Text = desc, Font = Theme.F(9f), Tag = "muted" }, 24, y + 26, 330, 48);
+            Theme.Place(sw, 388, y + 2, 48, 26);
+            Put(sw);
+            sw.CheckedChanged += (s, e) => set(sw.Checked);
         }
 
         void Row(int y, string title, string desc, ToggleSwitch sw)

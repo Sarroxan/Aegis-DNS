@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+- New Network tab in Settings, all off until you turn them on:
+  - Lock DNS to Quad9: firewall rules stop apps using any other DNS server (not on VPN connections)
+  - Hide this PC on public Wi-Fi: network discovery and file sharing off on public networks
+  - Block incoming on public Wi-Fi: blocks all incoming connections on public networks
+  - Turn off proxy auto-detect (WPAD)
+  - Don't join open hotspots, including saved ones with no password
+  - Turn off multicast DNS
+- Stop DNS leaks now also turns off old IPv6 tunnels (Teredo, 6to4, ISATAP)
+- The IPv6 privacy warning has a Fix it button
+- The DNS cache is cleared when you move between networks
+- Fixed: turning settings off could leave empty registry keys behind in rare cases
+
 ## 3.2.0
 - New Privacy tab in Settings, all off until you turn them on:
   - Require encryption: never fall back to unencrypted lookups, in Windows or in browsers

@@ -405,7 +405,10 @@ namespace AegisDns
     // A simple message window
     class InfoForm : Form
     {
-        public InfoForm(string title, string message)
+        public InfoForm(string title, string message) : this(title, message, null, null) { }
+
+        // With actionText and action, adds a main button that runs the action and closes
+        public InfoForm(string title, string message, string actionText, Action action)
         {
             Text = title;
             Font = Theme.F(10f);
@@ -421,10 +424,17 @@ namespace AegisDns
             Theme.Place(head, 28, 22, w - 56, 32);
             var body = new Label { Text = message, Tag = "title", ForeColor = Theme.TitleInk, BackColor = Theme.Bg, AutoSize = false };
             body.SetBounds(Theme.S(28), Theme.S(66), Theme.S(w - 56), need.Height + Theme.S(4));
-            var ok = new PillButton { Text = "OK", Font = Theme.F(10f, FontStyle.Bold) };
+            var ok = new PillButton { Text = action != null ? "Close" : "OK", Font = Theme.F(10f, FontStyle.Bold), Filled = action == null };
             ok.SetBounds(Theme.S(w - 28 - 120), ClientSize.Height - Theme.S(28 + 42), Theme.S(120), Theme.S(42));
             ok.Click += (s, e) => Close();
             Controls.AddRange(new Control[] { head, body, ok });
+            if (action != null)
+            {
+                var act = new PillButton { Text = actionText, Font = Theme.F(10f, FontStyle.Bold) };
+                act.SetBounds(Theme.S(w - 28 - 120 - 12 - 140), ClientSize.Height - Theme.S(28 + 42), Theme.S(140), Theme.S(42));
+                act.Click += (s, e) => { Cursor = Cursors.WaitCursor; try { action(); } catch { } Close(); };
+                Controls.Add(act);
+            }
             AcceptButton = null;
             KeyPreview = true;
             KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) Close(); };
